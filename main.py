@@ -545,6 +545,39 @@ def alvo_corresponde_ids(c: NewClient, chat, alvo_num: str, ids_ref: set, msg_ca
 def alvo_eh_o_bot(c: NewClient, chat, alvo_jid, alvo_num: str, msg_cache: dict = None, stanza_id: str = None) -> bool:
     return alvo_corresponde_ids(c, chat, alvo_num, {owner_number}, msg_cache, stanza_id)
 
+def _variantes_br_numero(num: str) -> set:
+    dig = re.sub(r"\D", "", num or "")
+    if not dig:
+        return set()
+    res = {dig}
+    if dig.startswith("55"):
+        if len(dig) == 13 and dig[4] == "9":
+            res.add(dig[:4] + dig[5:])
+        elif len(dig) == 12:
+            res.add(dig[:4] + "9" + dig[4:])
+    return res
+
+def usuario_esta_bloqueado(c: NewClient, chat, is_group: bool, chaves_remetente: list) -> bool:
+    blocked_list = db.list_blocked()
+    if not blocked_list:
+        return False
+    blocked_vars = set()
+    for b in blocked_list:
+        blocked_vars.add(b)
+        blocked_vars.update(_variantes_br_numero(b))
+    chaves_vars = set()
+    for k in chaves_remetente:
+        if k:
+            chaves_vars.add(k)
+            chaves_vars.update(_variantes_br_numero(k))
+    if blocked_vars & chaves_vars:
+        return True
+    if is_group:
+        for b in blocked_list:
+            if alvo_corresponde_ids(c, chat, b, chaves_vars):
+                return True
+    return False
+
 def limpar_cache_grupos_periodicamente():
     limite_segundos = 12 * 3600
     while True:
@@ -827,7 +860,7 @@ def on_message(c: NewClient, message: MessageEv):
     chaves_remetente = [sender_number, sender.User]
     if not is_group:
         chaves_remetente.append(chat.User)
-    if not is_from_me and texto_lower.startswith(".") and any(db.is_blocked(k) for k in chaves_remetente):
+    if not is_from_me and texto_lower.startswith(".") and usuario_esta_bloqueado(c, chat, is_group, chaves_remetente):
         return
 
     if not is_from_me and texto_lower.startswith("."):
@@ -1233,18 +1266,23 @@ def on_message(c: NewClient, message: MessageEv):
             return
 
         if texto_lower.startswith(".bloquear") or texto_lower.startswith(".block"):
-            partes = texto_mensagem.split()
+            partes = texto_mensagem.split(" ", 1)
             alvos = set()
 
             if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
                 ctx = raw_msg.extendedTextMessage.contextInfo
                 if ctx.participant:
                     alvos.add(ctx.participant.split("@")[0].split(":")[0])
+                if ctx.mentionedJID:
+                    for m_jid in ctx.mentionedJID:
+                        alvos.add(m_jid.split("@")[0].split(":")[0])
                 if ctx.stanzaID and ctx.stanzaID in message_cache:
                     alvos.add(message_cache[ctx.stanzaID]["sender_number"])
 
             if not alvos and len(partes) > 1:
-                alvos.add(partes[1].replace("+", "").replace("@", "").strip())
+                num_limpo = re.sub(r"\D", "", partes[1])
+                if num_limpo:
+                    alvos.add(num_limpo)
 
             if not alvos and not is_group and chat.User != owner_number:
                 alvos.add(chat.User)
@@ -1259,25 +1297,33 @@ def on_message(c: NewClient, message: MessageEv):
             return
 
         if texto_lower.startswith(".desbloquear") or texto_lower.startswith(".unblock"):
-            partes = texto_mensagem.split()
+            partes = texto_mensagem.split(" ", 1)
             alvos = set()
 
             if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
                 ctx = raw_msg.extendedTextMessage.contextInfo
                 if ctx.participant:
                     alvos.add(ctx.participant.split("@")[0].split(":")[0])
+                if ctx.mentionedJID:
+                    for m_jid in ctx.mentionedJID:
+                        alvos.add(m_jid.split("@")[0].split(":")[0])
                 if ctx.stanzaID and ctx.stanzaID in message_cache:
                     alvos.add(message_cache[ctx.stanzaID]["sender_number"])
 
             if not alvos and len(partes) > 1:
-                alvos.add(partes[1].replace("+", "").replace("@", "").strip())
+                num_limpo = re.sub(r"\D", "", partes[1])
+                if num_limpo:
+                    alvos.add(num_limpo)
 
             if not alvos and not is_group and chat.User != owner_number:
                 alvos.add(chat.User)
 
             if alvos:
+                removidos = False
                 for a in alvos:
-                    db.unblock_user(a)
+                    for v in ({a} | _variantes_br_numero(a)):
+                        if db.unblock_user(v):
+                            removidos = True
                 principal = next(iter(alvos))
                 c.reply_message(f"Usuario +{principal} desbloqueado.", message, to=chat_clean)
             else:
