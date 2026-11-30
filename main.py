@@ -2014,17 +2014,10 @@ def on_message(c: NewClient, message: MessageEv):
     chaves_usuario = [sender_number, sender.User]
     if not is_group:
         chaves_usuario.append(chat.User)
-    autorizado = is_from_me or any(db.is_authorized(k) for k in chaves_usuario)
 
     def bloquear_nao_autorizado():
         if not is_group:
             c.reply_message("Voce nao possui creditos suficientes. Solicite ao administrador.", message, to=chat_clean)
-
-    def descontar_credito_usuario():
-        if not is_from_me:
-            for k in chaves_usuario:
-                if db.is_authorized(k):
-                    db.consume_credit(k)
 
     if texto_lower == ".bonus":
         if is_from_me:

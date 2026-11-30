@@ -28,11 +28,6 @@ def save_db(data):
     with _db_lock:
         _save_db_unlocked(data)
 
-def is_authorized(user_id: str) -> bool:
-    db = load_db()
-    credits = db.get("authorized_users", {}).get(user_id, 0)
-    return credits > 0
-
 def get_credits(user_id: str) -> int:
     db = load_db()
     return db.get("authorized_users", {}).get(user_id, 0)
@@ -45,14 +40,6 @@ def add_authorization(user_id: str, count: int = 2):
         db["authorized_users"][user_id] = count
         _save_db_unlocked(db)
         return count
-
-def consume_credit(user_id: str):
-    with _db_lock:
-        db = _load_db_unlocked()
-        current = db.get("authorized_users", {}).get(user_id, 0)
-        if current > 0:
-            db["authorized_users"][user_id] = current - 1
-            _save_db_unlocked(db)
 
 def try_reserve_credit(user_ids: list) -> str | None:
     with _db_lock:
@@ -119,10 +106,6 @@ def list_authorized() -> dict:
     users = db.get("authorized_users", {})
     return {u: c for u, c in users.items() if c > 0}
 
-def is_blocked(user_id: str) -> bool:
-    db = load_db()
-    return user_id in db.get("blocked_users", [])
-
 def block_user(user_id: str):
     with _db_lock:
         db = _load_db_unlocked()
@@ -146,24 +129,6 @@ def unblock_user(user_id: str) -> bool:
 def list_blocked() -> list:
     db = load_db()
     return db.get("blocked_users", [])
-
-def has_used_trial(user_ids: list) -> bool:
-    db = load_db()
-    used = set(db.get("trial_used", []))
-    return any(u in used for u in user_ids if u)
-
-def mark_trial_used(user_ids: list):
-    with _db_lock:
-        db = _load_db_unlocked()
-        used = db.get("trial_used", [])
-        changed = False
-        for u in user_ids:
-            if u and u not in used:
-                used.append(u)
-                changed = True
-        if changed:
-            db["trial_used"] = used
-            _save_db_unlocked(db)
 
 def get_antidelete_config() -> tuple[bool, set]:
     db = load_db()
@@ -202,10 +167,6 @@ def remove_sudo(user_id: str) -> bool:
             _save_db_unlocked(db)
             return True
         return False
-
-def list_sudo() -> list:
-    db = load_db()
-    return db.get("sudo_users", [])
 
 def is_silenced(user_ids: list) -> bool:
     db = load_db()
