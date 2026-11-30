@@ -8,6 +8,8 @@ import base64
 import shutil
 import subprocess
 import threading
+import ipaddress
+import urllib.parse
 import urllib.request
 import urllib.error
 from collections import deque
@@ -443,7 +445,23 @@ def enviar_figurinha_sonora_nativa(c: NewClient, chat_dest, webp_path: str, audi
 
 def extrair_url(texto: str) -> str | None:
     match = re.search(r"(https?://[^\s]+)", texto or "")
-    return match.group(1) if match else None
+    if not match:
+        return None
+    url = match.group(1)
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").strip().lower()
+        if not host or host in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or host.endswith(".local"):
+            return None
+        try:
+            ip_obj = ipaddress.ip_address(host)
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
+                return None
+        except ValueError:
+            pass
+    except Exception:
+        return None
+    return url
 
 def parse_tempo_segundos(tempo_str: str) -> int | None:
     m = re.fullmatch(r"(\d+)\s*(s|seg|m|min|h|hr|d)?", tempo_str.strip().lower())
@@ -545,6 +563,21 @@ def limpar_cache_grupos_periodicamente():
                     pass
         if chaves_expiradas:
             print(f"[Limpeza automatica] {len(chaves_expiradas)} mensagem(ns) de grupo com mais de 12h removida(s) do cache.")
+        corte = agora - 3600
+        with ia_lock:
+            for d in (ia_user_cooldown, ia_auto_cooldown):
+                for k in [k for k, v in d.items() if v < corte]:
+                    d.pop(k, None)
+        with tts_lock:
+            for k in [k for k, v in tts_user_cooldown.items() if v < corte]:
+                tts_user_cooldown.pop(k, None)
+        with gatilhos_lock:
+            for k in [k for k, v in gatilhos_cooldown.items() if v < corte]:
+                gatilhos_cooldown.pop(k, None)
+        with spam_lock:
+            for d in (spam_cmd_history, spam_global_history):
+                for k in [k for k, v in d.items() if not v or v[-1] < corte]:
+                    d.pop(k, None)
 
 def escutar_terminal():
     while True:
@@ -1818,15 +1851,22 @@ def on_message(c: NewClient, message: MessageEv):
         img_ia_path = os.path.join(TEMP_DIR, f"ia_img_{msg_id}.jpg")
         aud_ia_path = os.path.join(TEMP_DIR, f"ia_aud_{msg_id}.ogg")
         try:
+            max_ia_bytes = 15 * 1024 * 1024
             if img_target:
                 c.download_any(img_target, img_ia_path)
                 if os.path.exists(img_ia_path):
+                    if os.path.getsize(img_ia_path) > max_ia_bytes:
+                        c.reply_message("Arquivo muito grande para a IA (maximo 15MB).", message, to=chat_clean)
+                        return
                     with open(img_ia_path, "rb") as f_img:
                         img_b64 = base64.b64encode(f_img.read()).decode("ascii")
                     parts_ia.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
             elif aud_target:
                 c.download_any(aud_target, aud_ia_path)
                 if os.path.exists(aud_ia_path):
+                    if os.path.getsize(aud_ia_path) > max_ia_bytes:
+                        c.reply_message("Audio muito grande para a IA (maximo 15MB).", message, to=chat_clean)
+                        return
                     with open(aud_ia_path, "rb") as f_aud:
                         aud_b64 = base64.b64encode(f_aud.read()).decode("ascii")
                     parts_ia.append({"inline_data": {"mime_type": "audio/ogg", "data": aud_b64}})
@@ -1846,6 +1886,12 @@ def on_message(c: NewClient, message: MessageEv):
         return
 
     if texto_lower == ".tts" or texto_lower.startswith(".tts "):
+        if is_group and not is_from_me:
+            with ia_lock:
+                grupo_liberado_tts = chat.User in ia_grupos_liberados
+            if not grupo_liberado_tts:
+                return
+
         if not is_from_me:
             chave_cd_tts = sender_number or sender.User
             agora_tts = time.time()
@@ -2055,9 +2101,12 @@ def on_message(c: NewClient, message: MessageEv):
         return
 
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".fig", ".sticker", ".fign"]):
-        if not autorizado:
-            c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
-            return
+        credito_reservado = None
+        if not is_from_me:
+            credito_reservado = db.try_reserve_credit(chaves_usuario)
+            if not credito_reservado:
+                c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
+                return
 
         recortar = not (texto_lower == ".fign" or texto_lower.startswith(".fign "))
 
@@ -2078,6 +2127,8 @@ def on_message(c: NewClient, message: MessageEv):
                 is_video = True
 
         if not media_target:
+            if credito_reservado:
+                db.refund_credit(credito_reservado)
             c.reply_message("Envie uma foto/video com .fig na legenda ou responda a uma foto/video com .fig", message, to=chat_clean)
             return
 
@@ -2095,11 +2146,14 @@ def on_message(c: NewClient, message: MessageEv):
             if ok:
                 nome_meta = f"+{owner_number}" if owner_number else "sticker"
                 c.send_sticker(chat_clean, output_webp, name=nome_meta, packname="bot", passthrough=True)
-                descontar_credito_usuario()
             else:
+                if credito_reservado:
+                    db.refund_credit(credito_reservado)
                 c.reply_message("Nao foi possivel criar a figurinha.", message, to=chat_clean)
         except Exception as e:
             print(f"Erro no comando .fig: {e}")
+            if credito_reservado:
+                db.refund_credit(credito_reservado)
             c.reply_message("Erro ao criar a figurinha.", message, to=chat_clean)
         finally:
             for f in [input_path, output_webp]:
@@ -2155,12 +2209,17 @@ def on_message(c: NewClient, message: MessageEv):
         return
 
     if texto_lower in [".toimg", ".parafoto"]:
-        if not autorizado:
-            bloquear_nao_autorizado()
-            return
+        credito_reservado = None
+        if not is_from_me:
+            credito_reservado = db.try_reserve_credit(chaves_usuario)
+            if not credito_reservado:
+                bloquear_nao_autorizado()
+                return
 
         quoted_msg, _ = obter_mensagem_citada(raw_msg)
         if not quoted_msg or not has_field(quoted_msg, "stickerMessage"):
+            if credito_reservado:
+                db.refund_credit(credito_reservado)
             c.reply_message("Responda a uma figurinha com .toimg para converter em imagem ou video.", message, to=chat_clean)
             return
 
@@ -2173,14 +2232,16 @@ def on_message(c: NewClient, message: MessageEv):
             ok, kind = mp.convert_sticker_to_media(in_webp, out_png, out_mp4)
             if ok and kind == "image":
                 c.send_image(chat_clean, out_png)
-                descontar_credito_usuario()
             elif ok and kind == "video":
                 c.send_video(chat_clean, out_mp4)
-                descontar_credito_usuario()
             else:
+                if credito_reservado:
+                    db.refund_credit(credito_reservado)
                 c.reply_message("Nao foi possivel converter a figurinha.", message, to=chat_clean)
         except Exception as e:
             print(f"Erro no comando .toimg: {e}")
+            if credito_reservado:
+                db.refund_credit(credito_reservado)
             c.reply_message("Erro ao converter a figurinha.", message, to=chat_clean)
         finally:
             for f in [in_webp, out_png, out_mp4]:

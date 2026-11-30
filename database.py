@@ -38,12 +38,13 @@ def get_credits(user_id: str) -> int:
     return db.get("authorized_users", {}).get(user_id, 0)
 
 def add_authorization(user_id: str, count: int = 2):
-    db = load_db()
-    if "authorized_users" not in db:
-        db["authorized_users"] = {}
-    db["authorized_users"][user_id] = count
-    save_db(db)
-    return count
+    with _db_lock:
+        db = _load_db_unlocked()
+        if "authorized_users" not in db:
+            db["authorized_users"] = {}
+        db["authorized_users"][user_id] = count
+        _save_db_unlocked(db)
+        return count
 
 def consume_credit(user_id: str):
     with _db_lock:
@@ -93,12 +94,13 @@ def try_reserve_trial(user_ids: list) -> bool:
         return changed
 
 def remove_authorization(user_id: str):
-    db = load_db()
-    if user_id in db.get("authorized_users", {}):
-        del db["authorized_users"][user_id]
-        save_db(db)
-        return True
-    return False
+    with _db_lock:
+        db = _load_db_unlocked()
+        if user_id in db.get("authorized_users", {}):
+            del db["authorized_users"][user_id]
+            _save_db_unlocked(db)
+            return True
+        return False
 
 def list_authorized() -> dict:
     db = load_db()
@@ -110,22 +112,24 @@ def is_blocked(user_id: str) -> bool:
     return user_id in db.get("blocked_users", [])
 
 def block_user(user_id: str):
-    db = load_db()
-    blocked = db.get("blocked_users", [])
-    if user_id not in blocked:
-        blocked.append(user_id)
-        db["blocked_users"] = blocked
-        save_db(db)
+    with _db_lock:
+        db = _load_db_unlocked()
+        blocked = db.get("blocked_users", [])
+        if user_id not in blocked:
+            blocked.append(user_id)
+            db["blocked_users"] = blocked
+            _save_db_unlocked(db)
 
 def unblock_user(user_id: str) -> bool:
-    db = load_db()
-    blocked = db.get("blocked_users", [])
-    if user_id in blocked:
-        blocked.remove(user_id)
-        db["blocked_users"] = blocked
-        save_db(db)
-        return True
-    return False
+    with _db_lock:
+        db = _load_db_unlocked()
+        blocked = db.get("blocked_users", [])
+        if user_id in blocked:
+            blocked.remove(user_id)
+            db["blocked_users"] = blocked
+            _save_db_unlocked(db)
+            return True
+        return False
 
 def list_blocked() -> list:
     db = load_db()
@@ -137,16 +141,17 @@ def has_used_trial(user_ids: list) -> bool:
     return any(u in used for u in user_ids if u)
 
 def mark_trial_used(user_ids: list):
-    db = load_db()
-    used = db.get("trial_used", [])
-    changed = False
-    for u in user_ids:
-        if u and u not in used:
-            used.append(u)
-            changed = True
-    if changed:
-        db["trial_used"] = used
-        save_db(db)
+    with _db_lock:
+        db = _load_db_unlocked()
+        used = db.get("trial_used", [])
+        changed = False
+        for u in user_ids:
+            if u and u not in used:
+                used.append(u)
+                changed = True
+        if changed:
+            db["trial_used"] = used
+            _save_db_unlocked(db)
 
 def get_antidelete_config() -> tuple[bool, set]:
     db = load_db()
@@ -155,10 +160,11 @@ def get_antidelete_config() -> tuple[bool, set]:
     return is_global, groups
 
 def save_antidelete_config(is_global: bool, groups: set):
-    db = load_db()
-    db["antidelete_global"] = bool(is_global)
-    db["antidelete_groups"] = sorted(list(groups))
-    save_db(db)
+    with _db_lock:
+        db = _load_db_unlocked()
+        db["antidelete_global"] = bool(is_global)
+        db["antidelete_groups"] = sorted(list(groups))
+        _save_db_unlocked(db)
 
 def is_sudo(user_ids: list) -> bool:
     db = load_db()
@@ -166,22 +172,24 @@ def is_sudo(user_ids: list) -> bool:
     return any(u in sudo_list for u in user_ids if u)
 
 def add_sudo(user_id: str):
-    db = load_db()
-    sudo_list = db.get("sudo_users", [])
-    if user_id and user_id not in sudo_list:
-        sudo_list.append(user_id)
-        db["sudo_users"] = sudo_list
-        save_db(db)
+    with _db_lock:
+        db = _load_db_unlocked()
+        sudo_list = db.get("sudo_users", [])
+        if user_id and user_id not in sudo_list:
+            sudo_list.append(user_id)
+            db["sudo_users"] = sudo_list
+            _save_db_unlocked(db)
 
 def remove_sudo(user_id: str) -> bool:
-    db = load_db()
-    sudo_list = db.get("sudo_users", [])
-    if user_id in sudo_list:
-        sudo_list.remove(user_id)
-        db["sudo_users"] = sudo_list
-        save_db(db)
-        return True
-    return False
+    with _db_lock:
+        db = _load_db_unlocked()
+        sudo_list = db.get("sudo_users", [])
+        if user_id in sudo_list:
+            sudo_list.remove(user_id)
+            db["sudo_users"] = sudo_list
+            _save_db_unlocked(db)
+            return True
+        return False
 
 def list_sudo() -> list:
     db = load_db()
@@ -193,22 +201,24 @@ def is_macaco(user_ids: list) -> bool:
     return any(u in macaco_list for u in user_ids if u)
 
 def add_macaco(user_id: str):
-    db = load_db()
-    macaco_list = db.get("macaco_users", [])
-    if user_id and user_id not in macaco_list:
-        macaco_list.append(user_id)
-        db["macaco_users"] = macaco_list
-        save_db(db)
+    with _db_lock:
+        db = _load_db_unlocked()
+        macaco_list = db.get("macaco_users", [])
+        if user_id and user_id not in macaco_list:
+            macaco_list.append(user_id)
+            db["macaco_users"] = macaco_list
+            _save_db_unlocked(db)
 
 def remove_macaco(user_id: str) -> bool:
-    db = load_db()
-    macaco_list = db.get("macaco_users", [])
-    if user_id in macaco_list:
-        macaco_list.remove(user_id)
-        db["macaco_users"] = macaco_list
-        save_db(db)
-        return True
-    return False
+    with _db_lock:
+        db = _load_db_unlocked()
+        macaco_list = db.get("macaco_users", [])
+        if user_id in macaco_list:
+            macaco_list.remove(user_id)
+            db["macaco_users"] = macaco_list
+            _save_db_unlocked(db)
+            return True
+        return False
 
 def list_macaco() -> list:
     db = load_db()
