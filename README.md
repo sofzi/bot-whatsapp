@@ -15,7 +15,8 @@ Bot de WhatsApp em Python para criacao de figurinhas com som, download de videos
 - `.baixar` / `.download` / `.dl <link>`: baixa videos do TikTok, Instagram Reels, YouTube Shorts, etc. e envia no chat.
 - `.mp3` / `.audio <link ou video>`: baixa apenas o audio em MP3 (YouTube, SoundCloud, Spotify track ou video respondido).
 - `.lembrete` / `.remind <tempo> <mensagem>`: agenda um lembrete (ex: `10s`, `30m`, `2h`, `1d`) e envia quando vencer.
-- `.ia <pergunta>`: faz uma pergunta para a IA (Gemini) ou responde analisando uma mensagem/foto citada.
+- `.ia <pergunta>`: faz uma pergunta para a IA (Gemini) ou responde analisando uma mensagem, foto ou audio citado.
+- `.tts <texto>`: transforma o texto (ou mensagem respondida) em audio de voz no chat.
 - `.saldo` / `.creditos`: mostra quantos creditos restantes voce possui.
 - `.mendingo`: concede 2 creditos gratuitos uma unica vez por usuario.
 - `.ping`: responde com o tempo de resposta em milissegundos (ms).

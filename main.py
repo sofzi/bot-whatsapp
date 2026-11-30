@@ -239,6 +239,8 @@ ia_chat_history = {}
 ia_user_cooldown = {}
 ia_auto_cooldown = {}
 ia_lock = threading.Lock()
+tts_user_cooldown = {}
+tts_lock = threading.Lock()
 IA_SYSTEM_BASE = (
     "Voce e um assistente no WhatsApp. Responda de forma clara, natural e concisa em portugues. "
     "Voce NAO tem acesso a comandos do bot, nao pode alterar grupos nem enviar mensagens no privado de ninguem; "
@@ -1645,7 +1647,8 @@ def on_message(c: NewClient, message: MessageEv):
             "- .baixar / .download / .dl <link> : baixa video de TikTok, Reels, Shorts, etc.",
             "- .mp3 / .audio <link ou video> : baixa audio MP3 (YouTube, SoundCloud, Spotify)",
             "- .lembrete / .remind <tempo> <msg> : agenda um lembrete (ex: 30m, 2h, 10s)",
-            "- .ia <pergunta> : pergunta algo para a IA (Gemini, aceita foto)",
+            "- .ia <pergunta> : pergunta algo para a IA (Gemini, aceita foto e audio)",
+            "- .tts <texto> : transforma texto em audio de voz no chat",
             "- .saldo / .creditos : mostra quantos creditos voce tem",
             "- .mendingo : ganha 2 creditos gratis (1 vez por pessoa)",
             "- .ping : mostra o tempo de resposta em ms",
@@ -1786,13 +1789,18 @@ def on_message(c: NewClient, message: MessageEv):
         texto_citado = (extract_text(quoted_msg) or "").strip() if quoted_msg else ""
 
         img_target = None
+        aud_target = None
         if has_field(raw_msg, "imageMessage"):
             img_target = raw_msg
         elif quoted_msg and has_field(quoted_msg, "imageMessage"):
             img_target = quoted_msg
+        elif has_field(raw_msg, "audioMessage"):
+            aud_target = raw_msg
+        elif quoted_msg and has_field(quoted_msg, "audioMessage"):
+            aud_target = quoted_msg
 
-        if not pergunta and not texto_citado and not img_target:
-            c.reply_message("Uso: .ia <sua pergunta> (ou responda a uma mensagem/foto com .ia)", message, to=chat_clean)
+        if not pergunta and not texto_citado and not img_target and not aud_target:
+            c.reply_message("Uso: .ia <sua pergunta> (ou responda a uma mensagem/foto/audio com .ia)", message, to=chat_clean)
             return
 
         if texto_citado and pergunta:
@@ -1801,11 +1809,14 @@ def on_message(c: NewClient, message: MessageEv):
             prompt_final = f"Analise ou responda a esta mensagem: {texto_citado[:600]}"
         elif pergunta:
             prompt_final = pergunta[:600]
+        elif aud_target:
+            prompt_final = "Transcreva e resuma este audio de forma clara em portugues."
         else:
             prompt_final = "Descreva ou analise esta imagem."
 
         parts_ia = [{"text": prompt_final}]
         img_ia_path = os.path.join(TEMP_DIR, f"ia_img_{msg_id}.jpg")
+        aud_ia_path = os.path.join(TEMP_DIR, f"ia_aud_{msg_id}.ogg")
         try:
             if img_target:
                 c.download_any(img_target, img_ia_path)
@@ -1813,6 +1824,12 @@ def on_message(c: NewClient, message: MessageEv):
                     with open(img_ia_path, "rb") as f_img:
                         img_b64 = base64.b64encode(f_img.read()).decode("ascii")
                     parts_ia.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
+            elif aud_target:
+                c.download_any(aud_target, aud_ia_path)
+                if os.path.exists(aud_ia_path):
+                    with open(aud_ia_path, "rb") as f_aud:
+                        aud_b64 = base64.b64encode(f_aud.read()).decode("ascii")
+                    parts_ia.append({"inline_data": {"mime_type": "audio/ogg", "data": aud_b64}})
 
             _, resp_ia = chamar_gemini(
                 [{"role": "user", "parts": parts_ia}],
@@ -1820,9 +1837,48 @@ def on_message(c: NewClient, message: MessageEv):
             )
             c.reply_message(resp_ia, message, to=chat_clean)
         finally:
-            if os.path.exists(img_ia_path):
+            for p_tmp in [img_ia_path, aud_ia_path]:
+                if os.path.exists(p_tmp):
+                    try:
+                        os.remove(p_tmp)
+                    except Exception:
+                        pass
+        return
+
+    if texto_lower == ".tts" or texto_lower.startswith(".tts "):
+        if not is_from_me:
+            chave_cd_tts = sender_number or sender.User
+            agora_tts = time.time()
+            with tts_lock:
+                ultimo_tts = tts_user_cooldown.get(chave_cd_tts, 0)
+                if agora_tts - ultimo_tts < 10:
+                    c.reply_message("Aguarde alguns segundos antes de usar .tts de novo.", message, to=chat_clean)
+                    return
+                tts_user_cooldown[chave_cd_tts] = agora_tts
+
+        texto_tts = texto_mensagem[4:].strip() if len(texto_mensagem) > 4 else ""
+        if not texto_tts:
+            quoted_msg, _ = obter_mensagem_citada(raw_msg)
+            if quoted_msg:
+                texto_tts = (extract_text(quoted_msg) or "").strip()
+
+        if not texto_tts:
+            c.reply_message("Uso: .tts <texto> (ou responda a uma mensagem com .tts)", message, to=chat_clean)
+            return
+
+        out_tts = os.path.join(TEMP_DIR, f"tts_{msg_id}.ogg")
+        try:
+            if mp.gerar_tts_ogg(texto_tts[:200], out_tts):
+                c.send_audio(chat_clean, out_tts, ptt=True, quoted=message)
+            else:
+                c.reply_message("Nao foi possivel gerar o audio de voz.", message, to=chat_clean)
+        except Exception as e:
+            print(f"Erro no comando .tts: {e}")
+            c.reply_message("Erro ao enviar o audio de voz.", message, to=chat_clean)
+        finally:
+            if os.path.exists(out_tts):
                 try:
-                    os.remove(img_ia_path)
+                    os.remove(out_tts)
                 except Exception:
                     pass
         return

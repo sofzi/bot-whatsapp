@@ -341,3 +341,38 @@ def download_social_audio(url: str, output_mp3_path: str, max_filesize_mb: int =
     except Exception as e:
         print(f"Erro ao baixar audio da URL: {e}")
         return False, "erro"
+
+def gerar_tts_ogg(texto: str, output_ogg_path: str, lang: str = "pt-BR") -> bool:
+    tmp_mp3 = output_ogg_path + ".mp3"
+    try:
+        q = urllib.parse.quote((texto or "")[:200])
+        url = f"https://translate.google.com/translate_tts?ie=UTF-8&q={q}&tl={lang}&client=tw-ob"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            mp3_bytes = resp.read()
+        if not mp3_bytes:
+            return False
+        with open(tmp_mp3, "wb") as f:
+            f.write(mp3_bytes)
+        cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-i", tmp_mp3,
+            "-vn",
+            "-ar", "48000",
+            "-ac", "1",
+            "-c:a", "libopus",
+            "-b:a", "64k",
+            output_ogg_path,
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return res.returncode == 0 and os.path.exists(output_ogg_path) and os.path.getsize(output_ogg_path) > 0
+    except Exception as e:
+        print(f"Erro ao gerar TTS: {e}")
+        return False
+    finally:
+        if os.path.exists(tmp_mp3):
+            try:
+                os.remove(tmp_mp3)
+            except Exception:
+                pass
