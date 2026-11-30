@@ -723,21 +723,21 @@ def on_message(c: NewClient, message: MessageEv):
     if bot_pausado and not is_from_me:
         return
 
-    chaves_macaco_grupo = [f"{chat.User}:{sender_number}", f"{chat.User}:{sender.User}", sender_number, sender.User]
-    if is_group and not is_from_me and db.is_macaco(chaves_macaco_grupo):
+    chaves_silencio_grupo = [f"{chat.User}:{sender_number}", f"{chat.User}:{sender.User}", sender_number, sender.User]
+    if is_group and not is_from_me and db.is_silenced(chaves_silencio_grupo):
         try:
             sender_clean = JIDToNonAD(sender)
             c.revoke_message(chat, sender_clean, msg_id)
             mention_jid = f"{sender_clean.User}@{sender_clean.Server}"
-            msg_macaco = wa_pb.Message(
+            msg_silencio = wa_pb.Message(
                 extendedTextMessage=wa_pb.ExtendedTextMessage(
                     text=f"Mensagem removida automaticamente, @{sender_clean.User}.",
                     contextInfo=wa_pb.ContextInfo(mentionedJID=[mention_jid]),
                 )
             )
-            c.send_message(chat_clean, msg_macaco)
+            c.send_message(chat_clean, msg_silencio)
         except Exception as err:
-            print(f"[Macaco] Erro ao apagar mensagem de +{sender_number}: {err}")
+            print(f"[Silence] Erro ao apagar mensagem de +{sender_number}: {err}")
         return
 
     if is_group and not is_from_me:
@@ -899,7 +899,7 @@ def on_message(c: NewClient, message: MessageEv):
         if texto_lower in [".ver", ".view", ".save"]:
             quoted_msg, ctx = obter_mensagem_citada(raw_msg)
             if not quoted_msg:
-                c.reply_message("Responda a uma foto, video ou audio com .ver", message, to=chat_clean)
+                c.reply_message("Responda a uma foto, video ou audio com .view", message, to=chat_clean)
                 return
 
             dest = owner_jid if owner_jid else chat_clean
@@ -907,7 +907,7 @@ def on_message(c: NewClient, message: MessageEv):
             if ctx and ctx.stanzaID and ctx.stanzaID in message_cache:
                 cached_media = message_cache[ctx.stanzaID].get("media_path")
                 if cached_media and os.path.exists(cached_media):
-                    c.send_message(dest, "Midia resgatada do cache com .ver:")
+                    c.send_message(dest, "Midia resgatada do cache com .view:")
                     if cached_media.endswith((".jpg", ".png")):
                         c.send_image(dest, cached_media)
                     elif cached_media.endswith(".mp4"):
@@ -941,7 +941,7 @@ def on_message(c: NewClient, message: MessageEv):
             try:
                 c.download_any(quoted_msg, temp_ver)
                 if os.path.exists(temp_ver):
-                    c.send_message(dest, "Midia resgatada com .ver:")
+                    c.send_message(dest, "Midia resgatada com .view:")
                     if ext == ".jpg":
                         c.send_image(dest, temp_ver)
                     elif ext == ".mp4":
@@ -972,7 +972,7 @@ def on_message(c: NewClient, message: MessageEv):
 
             resumo = (
                 "Status do bot:\n"
-                f"- Estado: {'Pausado (.despausar para voltar)' if bot_pausado else 'Ativo'}\n"
+                f"- Estado: {'Pausado (.resume para voltar)' if bot_pausado else 'Ativo'}\n"
                 f"- Tempo ligado: {uptime}\n"
                 f"- Mensagens no cache: {qtd_cache}/1000\n"
                 f"- Anti-delete em grupos: {status_grupos}\n"
@@ -1161,7 +1161,7 @@ def on_message(c: NewClient, message: MessageEv):
         if texto_lower in [".pausar", ".pause"]:
             bot_pausado = True
             db.set_bot_paused(True)
-            c.reply_message("Bot pausado para todos os outros usuarios (envie .despausar para voltar).", message, to=chat_clean)
+            c.reply_message("Bot pausado para todos os outros usuarios (envie .resume para voltar).", message, to=chat_clean)
             return
 
         if texto_lower in [".despausar", ".continuar", ".resume"]:
@@ -1255,7 +1255,7 @@ def on_message(c: NewClient, message: MessageEv):
                 principal = next(iter(alvos))
                 c.reply_message(f"Usuario +{principal} bloqueado (sera ignorado em silencio).", message, to=chat_clean)
             else:
-                c.reply_message("Uso: responda a mensagem com .bloquear ou digite: .bloquear <numero>", message, to=chat_clean)
+                c.reply_message("Uso: responda a mensagem com .block ou digite: .block <numero>", message, to=chat_clean)
             return
 
         if texto_lower.startswith(".desbloquear") or texto_lower.startswith(".unblock"):
@@ -1281,7 +1281,7 @@ def on_message(c: NewClient, message: MessageEv):
                 principal = next(iter(alvos))
                 c.reply_message(f"Usuario +{principal} desbloqueado.", message, to=chat_clean)
             else:
-                c.reply_message("Uso: responda a mensagem com .desbloquear ou digite: .desbloquear <numero>", message, to=chat_clean)
+                c.reply_message("Uso: responda a mensagem com .unblock ou digite: .unblock <numero>", message, to=chat_clean)
             return
 
         if texto_lower in [".bloqueados", ".listabloqueados"]:
@@ -1376,7 +1376,7 @@ def on_message(c: NewClient, message: MessageEv):
                 principal = next(iter(alvos))
                 c.reply_message(f"Usuario +{principal} removido.", message, to=chat_clean)
             else:
-                c.reply_message("Uso: responda a mensagem com .remover ou digite: .remover <numero>", message, to=chat_clean)
+                c.reply_message("Uso: responda a mensagem com .remove ou digite: .remove <numero>", message, to=chat_clean)
             return
 
     if is_group and not is_from_me:
@@ -1386,50 +1386,46 @@ def on_message(c: NewClient, message: MessageEv):
         if alvo_foco and not alvo_corresponde_ids(c, chat, alvo_foco, {sender_number, sender.User}):
             return
 
-    if texto_lower in [".macacos", ".listamacaco"]:
+    if texto_lower in [".silenced", ".silencelist"]:
         tem_perm = is_from_me or (is_group and eh_admin_do_grupo(c, chat, sender_number, sender.User))
         if tem_perm:
-            lista = db.list_macaco()
+            lista = db.list_silenced()
             if is_group:
                 prefixo = f"{chat.User}:"
                 lista_exibir = [u[len(prefixo):] for u in lista if u.startswith(prefixo)]
             else:
                 lista_exibir = lista
             if not lista_exibir:
-                c.reply_message("Nenhum usuario no modo macaco no momento.", message, to=chat_clean)
+                c.reply_message("Nenhum usuario silenciado no momento.", message, to=chat_clean)
             else:
-                linhas = ["Usuarios no modo macaco:"] + [f"- +{u}" for u in lista_exibir]
+                linhas = ["Usuarios silenciados:"] + [f"- +{u}" for u in lista_exibir]
                 c.reply_message("\n".join(linhas), message, to=chat_clean)
             return
 
-    eh_cmd_macaco = texto_lower == ".macaco" or texto_lower.startswith(".macaco ")
-    eh_cmd_desmacaco = (
-        texto_lower in [".desmacaco", ".unmacaco"]
-        or texto_lower.startswith(".desmacaco ")
-        or texto_lower.startswith(".unmacaco ")
-    )
-    if is_group and (eh_cmd_macaco or eh_cmd_desmacaco):
+    eh_cmd_silence = texto_lower == ".silence" or texto_lower.startswith(".silence ")
+    eh_cmd_unsilence = texto_lower == ".unsilence" or texto_lower.startswith(".unsilence ")
+    if is_group and (eh_cmd_silence or eh_cmd_unsilence):
         if is_from_me or eh_admin_do_grupo(c, chat, sender_number, sender.User):
             alvo_jid, alvo_num = extrair_jid_alvo_grupo(raw_msg, texto_mensagem)
             stanza_citada = None
             if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
                 stanza_citada = raw_msg.extendedTextMessage.contextInfo.stanzaID
-            if eh_cmd_desmacaco:
+            if eh_cmd_unsilence:
                 if not alvo_num:
-                    c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .unmacaco", message, to=chat_clean)
+                    c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .unsilence", message, to=chat_clean)
                     return
-                db.remove_macaco(f"{chat.User}:{alvo_num}")
-                db.remove_macaco(alvo_num)
-                c.reply_message(f"Modo macaco desativado para +{alvo_num}.", message, to=chat_clean)
+                db.remove_silenced(f"{chat.User}:{alvo_num}")
+                db.remove_silenced(alvo_num)
+                c.reply_message(f"Silencio automatico desativado para +{alvo_num}.", message, to=chat_clean)
                 return
             if not alvo_jid or not alvo_num:
-                c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .macaco", message, to=chat_clean)
+                c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .silence", message, to=chat_clean)
                 return
             if alvo_eh_o_bot(c, chat, alvo_jid, alvo_num, message_cache, stanza_citada):
                 c.reply_message("Nao e possivel usar este comando contra o proprio bot.", message, to=chat_clean)
                 return
-            db.add_macaco(f"{chat.User}:{alvo_num}")
-            c.reply_message(f"Modo macaco ativado para +{alvo_num}.", message, to=chat_clean)
+            db.add_silenced(f"{chat.User}:{alvo_num}")
+            c.reply_message(f"Silencio automatico ativado para +{alvo_num}.", message, to=chat_clean)
             return
 
     comandos_grupo_adm = (
@@ -1495,7 +1491,7 @@ def on_message(c: NewClient, message: MessageEv):
 
         if texto_lower == ".promover" or texto_lower.startswith(".promover ") or texto_lower == ".promote" or texto_lower.startswith(".promote "):
             if not alvo_jid:
-                c.reply_message("Uso: responda a mensagem da pessoa com .promover ou digite .promover <numero>", message, to=chat_clean)
+                c.reply_message("Uso: responda a mensagem da pessoa com .promote ou digite .promote <numero>", message, to=chat_clean)
                 return
             if not is_from_me and not eh_admin_do_grupo(c, chat, sender_number, sender.User) and alvo_corresponde_ids(c, chat, alvo_num, {sender_number, sender.User}, message_cache, stanza_citada):
                 c.reply_message("Usuarios .sudo nao podem se promover a admin.", message, to=chat_clean)
@@ -1504,13 +1500,13 @@ def on_message(c: NewClient, message: MessageEv):
                 c.update_group_participants(chat, [alvo_jid], ParticipantChange.PROMOTE)
                 c.reply_message(f"Usuario +{alvo_num} promovido a admin do grupo.", message, to=chat_clean)
             except Exception as err:
-                print(f"Erro no comando .promover: {err}")
+                print(f"Erro no comando .promote: {err}")
                 c.reply_message("Nao foi possivel promover. Verifique se o numero do bot e admin do grupo.", message, to=chat_clean)
             return
 
         if texto_lower == ".rebaixar" or texto_lower.startswith(".rebaixar ") or texto_lower == ".demote" or texto_lower.startswith(".demote "):
             if not alvo_jid:
-                c.reply_message("Uso: responda a mensagem da pessoa com .rebaixar ou digite .rebaixar <numero>", message, to=chat_clean)
+                c.reply_message("Uso: responda a mensagem da pessoa com .demote ou digite .demote <numero>", message, to=chat_clean)
                 return
             if alvo_eh_o_bot(c, chat, alvo_jid, alvo_num, message_cache, stanza_citada):
                 c.reply_message("Nao e possivel usar este comando contra o proprio bot.", message, to=chat_clean)
@@ -1519,7 +1515,7 @@ def on_message(c: NewClient, message: MessageEv):
                 c.update_group_participants(chat, [alvo_jid], ParticipantChange.DEMOTE)
                 c.reply_message(f"Admin removido de +{alvo_num}.", message, to=chat_clean)
             except Exception as err:
-                print(f"Erro no comando .rebaixar: {err}")
+                print(f"Erro no comando .demote: {err}")
                 c.reply_message("Nao foi possivel rebaixar. Verifique se o numero do bot e admin do grupo.", message, to=chat_clean)
             return
 
@@ -1553,7 +1549,7 @@ def on_message(c: NewClient, message: MessageEv):
         if texto_lower in [".apagar", ".del"]:
             _, ctx = obter_mensagem_citada(raw_msg)
             if not ctx or not ctx.stanzaID:
-                c.reply_message("Responda a mensagem que deseja apagar com .apagar", message, to=chat_clean)
+                c.reply_message("Responda a mensagem que deseja apagar com .del", message, to=chat_clean)
                 return
             target_num = ctx.participant.split("@")[0].split(":")[0] if ctx.participant else ""
             if not is_from_me and alvo_eh_o_bot(c, chat, None, target_num, message_cache, ctx.stanzaID):
@@ -1683,7 +1679,7 @@ def on_message(c: NewClient, message: MessageEv):
             "- .ia <pergunta> : pergunta algo para a IA (Gemini, aceita foto e audio)",
             "- .tts <texto> : transforma texto em audio de voz no chat",
             "- .saldo / .creditos : mostra quantos creditos voce tem",
-            "- .mendingo : ganha 2 creditos gratis (1 vez por pessoa)",
+            "- .bonus : ganha 2 creditos gratis (1 vez por pessoa)",
             "- .ping : mostra o tempo de resposta em ms",
             "- .help / .commands / .comandos : lista os comandos",
         ]
@@ -1768,7 +1764,7 @@ def on_message(c: NewClient, message: MessageEv):
 
         partes = texto_mensagem.split(None, 2)
         if len(partes) < 3:
-            c.reply_message("Uso: .lembrete <tempo> <mensagem> (ex: .lembrete 30m desligar o forno)", message, to=chat_clean)
+            c.reply_message("Uso: .remind <tempo> <mensagem> (ex: .remind 30m desligar o forno)", message, to=chat_clean)
             return
 
         segundos = parse_tempo_segundos(partes[1])
@@ -1984,11 +1980,11 @@ def on_message(c: NewClient, message: MessageEv):
                 if db.is_authorized(k):
                     db.consume_credit(k)
 
-    if texto_lower == ".mendingo":
+    if texto_lower == ".bonus":
         if is_from_me:
             c.reply_message("Voce e o administrador e ja possui creditos ilimitados.", message, to=chat_clean)
             return
-        if db.try_claim_mendingo(chaves_usuario, 2):
+        if db.try_claim_bonus(chaves_usuario, 2):
             c.reply_message("Bonus de 2 creditos concedido com sucesso (uso unico).", message, to=chat_clean)
         else:
             c.reply_message("Voce ja resgatou seu bonus unico de 2 creditos.", message, to=chat_clean)
@@ -2029,7 +2025,7 @@ def on_message(c: NewClient, message: MessageEv):
             else:
                 if credito_reservado:
                     db.refund_credit(credito_reservado)
-                c.reply_message("Essa figurinha nao tem som. Para figurinha normal use .fig", message, to=chat_clean)
+                c.reply_message("Essa figurinha nao tem som. Para figurinha normal use .sticker", message, to=chat_clean)
                 return
         elif not url_alvo and quoted_msg:
             url_alvo = extrair_url(extract_text(quoted_msg))
@@ -2037,7 +2033,7 @@ def on_message(c: NewClient, message: MessageEv):
         if not video_target and not sticker_audio_target and not url_alvo:
             if credito_reservado:
                 db.refund_credit(credito_reservado)
-            c.reply_message("Envie um video, responda a um video/figurinha com som ou cole um link junto com .figsom", message, to=chat_clean)
+            c.reply_message("Envie um video, responda a um video/figurinha com som ou cole um link junto com .audiosticker", message, to=chat_clean)
             return
 
         input_video = os.path.join(TEMP_DIR, f"input_{msg_id}.mp4")
@@ -2130,7 +2126,7 @@ def on_message(c: NewClient, message: MessageEv):
         if not media_target:
             if credito_reservado:
                 db.refund_credit(credito_reservado)
-            c.reply_message("Envie uma foto/video com .fig na legenda ou responda a uma foto/video com .fig", message, to=chat_clean)
+            c.reply_message("Envie uma foto/video com .sticker na legenda ou responda a uma foto/video com .sticker", message, to=chat_clean)
             return
 
         ext_in = ".mp4" if is_video else ".jpg"
@@ -2168,7 +2164,7 @@ def on_message(c: NewClient, message: MessageEv):
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".roubar", ".take"]):
         quoted_msg, _ = obter_mensagem_citada(raw_msg)
         if not quoted_msg or not has_field(quoted_msg, "stickerMessage"):
-            c.reply_message("Responda a uma figurinha com .roubar [pacote | autor]", message, to=chat_clean)
+            c.reply_message("Responda a uma figurinha com .take [pacote | autor]", message, to=chat_clean)
             return
 
         credito_reservado = None
@@ -2270,7 +2266,7 @@ def on_message(c: NewClient, message: MessageEv):
         if not url_alvo:
             if credito_reservado:
                 db.refund_credit(credito_reservado)
-            c.reply_message("Uso: .baixar <link> (ou responda a uma mensagem que tenha um link com .baixar)", message, to=chat_clean)
+            c.reply_message("Uso: .download <link> (ou responda a uma mensagem que tenha um link com .download)", message, to=chat_clean)
             return
 
         out_video = os.path.join(TEMP_DIR, f"dl_{msg_id}.mp4")
@@ -2321,7 +2317,7 @@ def on_message(c: NewClient, message: MessageEv):
         if not video_target and not url_alvo:
             if credito_reservado:
                 db.refund_credit(credito_reservado)
-            c.reply_message("Uso: .mp3 <link do YouTube/SoundCloud/Spotify> ou responda a um video com .mp3", message, to=chat_clean)
+            c.reply_message("Uso: .audio <link do YouTube/SoundCloud/Spotify> ou responda a um video com .audio", message, to=chat_clean)
             return
 
         in_video = os.path.join(TEMP_DIR, f"mp3in_{msg_id}.mp4")

@@ -18,7 +18,7 @@ Bot de WhatsApp em Python para criacao de figurinhas com som, download de videos
 - `.ia <pergunta>`: faz uma pergunta para a IA (Gemini) ou responde analisando uma mensagem, foto ou audio citado.
 - `.tts <texto>`: transforma o texto (ou mensagem respondida) em audio de voz no chat.
 - `.saldo` / `.creditos`: mostra quantos creditos restantes voce possui.
-- `.mendingo`: concede 2 creditos gratuitos uma unica vez por usuario.
+- `.bonus`: concede 2 creditos gratuitos uma unica vez por usuario.
 - `.ping`: responde com o tempo de resposta em milissegundos (ms).
 
 ### Administrador (exclusivos do dono)

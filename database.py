@@ -195,34 +195,34 @@ def list_sudo() -> list:
     db = load_db()
     return db.get("sudo_users", [])
 
-def is_macaco(user_ids: list) -> bool:
+def is_silenced(user_ids: list) -> bool:
     db = load_db()
-    macaco_list = set(db.get("macaco_users", []))
-    return any(u in macaco_list for u in user_ids if u)
+    silenced_list = set(db.get("silenced_users", []))
+    return any(u in silenced_list for u in user_ids if u)
 
-def add_macaco(user_id: str):
+def add_silenced(user_id: str):
     with _db_lock:
         db = _load_db_unlocked()
-        macaco_list = db.get("macaco_users", [])
-        if user_id and user_id not in macaco_list:
-            macaco_list.append(user_id)
-            db["macaco_users"] = macaco_list
+        silenced_list = db.get("silenced_users", [])
+        if user_id and user_id not in silenced_list:
+            silenced_list.append(user_id)
+            db["silenced_users"] = silenced_list
             _save_db_unlocked(db)
 
-def remove_macaco(user_id: str) -> bool:
+def remove_silenced(user_id: str) -> bool:
     with _db_lock:
         db = _load_db_unlocked()
-        macaco_list = db.get("macaco_users", [])
-        if user_id in macaco_list:
-            macaco_list.remove(user_id)
-            db["macaco_users"] = macaco_list
+        silenced_list = db.get("silenced_users", [])
+        if user_id in silenced_list:
+            silenced_list.remove(user_id)
+            db["silenced_users"] = silenced_list
             _save_db_unlocked(db)
             return True
         return False
 
-def list_macaco() -> list:
+def list_silenced() -> list:
     db = load_db()
-    return db.get("macaco_users", [])
+    return db.get("silenced_users", [])
 
 def get_ia_chats() -> dict:
     db = load_db()
@@ -311,20 +311,20 @@ def set_antilink_group(chat_id: str, enabled: bool):
         db["antilink_groups"] = sorted(list(groups))
         _save_db_unlocked(db)
 
-def try_claim_mendingo(user_ids: list, credits: int = 2) -> bool:
+def try_claim_bonus(user_ids: list, credits: int = 2) -> bool:
     valid_ids = [u for u in user_ids if u]
     if not valid_ids:
         return False
     with _db_lock:
         db = _load_db_unlocked()
-        used = db.get("mendingo_used", [])
-        used_set = set(used)
+        used = db.get("bonus_used", [])
+        used_set = set(used) | set(db.get("mendingo_used", []))
         if any(u in used_set for u in valid_ids):
             return False
         for u in valid_ids:
             if u not in used:
                 used.append(u)
-        db["mendingo_used"] = used
+        db["bonus_used"] = used
         users = db.get("authorized_users", {})
         primary = valid_ids[0]
         users[primary] = users.get(primary, 0) + credits
