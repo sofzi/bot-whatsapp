@@ -731,7 +731,7 @@ def on_message(c: NewClient, message: MessageEv):
             mention_jid = f"{sender_clean.User}@{sender_clean.Server}"
             msg_macaco = wa_pb.Message(
                 extendedTextMessage=wa_pb.ExtendedTextMessage(
-                    text=f"cala boca macaco @{sender_clean.User}",
+                    text=f"Mensagem removida automaticamente, @{sender_clean.User}.",
                     contextInfo=wa_pb.ContextInfo(mentionedJID=[mention_jid]),
                 )
             )
@@ -1672,41 +1672,41 @@ def on_message(c: NewClient, message: MessageEv):
     if texto_lower in [".comandos", ".ajuda", ".help", ".commands", ".menu"]:
         linhas = [
             "Comandos disponiveis:",
-            "- .audiosticker / .soundsticker / .figsom : cria figurinha com som (video ou link, ate 10s)",
-            "- .fig / .sticker : cria figurinha normal de foto ou video",
+            "- .soundsticker / .audiosticker / .figsom : cria figurinha com som (video ou link, ate 10s)",
+            "- .sticker / .fig : cria figurinha normal de foto ou video",
             "- .fign : cria figurinha mantendo a proporcao original (sem recortar)",
-            "- .roubar / .take [pack | autor] : rouba figurinha mudando o nome do pacote",
+            "- .take / .roubar [pack | author] : rouba figurinha mudando o nome do pacote",
             "- .toimg / .parafoto : converte figurinha respondida em foto ou video",
-            "- .baixar / .download / .dl <link> : baixa video de TikTok, Reels, Shorts, etc.",
-            "- .mp3 / .audio <link ou video> : baixa audio MP3 (YouTube, SoundCloud, Spotify)",
-            "- .lembrete / .remind <tempo> <msg> : agenda um lembrete (ex: 30m, 2h, 10s)",
+            "- .download / .dl / .baixar <link> : baixa video de TikTok, Reels, Shorts, etc.",
+            "- .audio / .mp3 <link ou video> : baixa audio MP3 (YouTube, SoundCloud, Spotify)",
+            "- .remind / .lembrete <tempo> <msg> : agenda um lembrete (ex: 30m, 2h, 10s)",
             "- .ia <pergunta> : pergunta algo para a IA (Gemini, aceita foto e audio)",
             "- .tts <texto> : transforma texto em audio de voz no chat",
             "- .saldo / .creditos : mostra quantos creditos voce tem",
             "- .mendingo : ganha 2 creditos gratis (1 vez por pessoa)",
             "- .ping : mostra o tempo de resposta em ms",
-            "- .comandos / .help : lista os comandos",
+            "- .help / .commands / .comandos : lista os comandos",
         ]
         if is_from_me:
             linhas.extend([
                 "",
                 "Comandos de Admin:",
                 "- .authorize / .autorizar [numero] [qtd] : autoriza usuario (padrao 2 creditos)",
-                "- .remover / .remove / .unauthorize [numero] : remove autorizacao",
-                "- .lista / .list : lista usuarios autorizados e creditos",
+                "- .remove / .unauthorize / .remover [numero] : remove autorizacao",
+                "- .list / .lista : lista usuarios autorizados e creditos",
                 "- .status / .info : mostra tempo ligado, cache e monitoramento",
-                "- .limpar / .clearcache : limpa todo o cache e arquivos temporarios",
-                "- .bloquear / .block [numero] : ignora usuario em silencio no bot",
-                "- .desbloquear / .unblock [numero] : remove usuario do bloqueio no bot",
+                "- .clearcache / .limpar : limpa todo o cache e arquivos temporarios",
+                "- .block / .bloquear [numero] : ignora usuario em silencio no bot",
+                "- .unblock / .desbloquear [numero] : remove usuario do bloqueio no bot",
                 "- .bloqueados / .listabloqueados : lista usuarios bloqueados no bot",
                 "- .ban / .kick [numero] : remove participante do grupo",
                 "- .add / .adicionar <numero> : adiciona numero ao grupo",
-                "- .promover / .promote [numero] : torna participante admin do grupo",
-                "- .rebaixar / .demote [numero] : remove admin do participante no grupo",
-                "- .fechar / .close : fecha o grupo (so admins falam)",
-                "- .abrir / .open : abre o grupo para todos",
-                "- .link / .invitelink : envia o link de convite do grupo",
-                "- .apagar / .del : apaga a mensagem marcada para todos no grupo",
+                "- .promote / .promover [numero] : torna participante admin do grupo",
+                "- .demote / .rebaixar [numero] : remove admin do participante no grupo",
+                "- .close / .fechar : fecha o grupo (so admins falam)",
+                "- .open / .abrir : abre o grupo para todos",
+                "- .invitelink / .link : envia o link de convite do grupo",
+                "- .del / .apagar : apaga a mensagem marcada para todos no grupo",
                 "- .mute / .mutar [tempo] : apaga mensagens do alvo silenciosamente (padrao 5m)",
                 "- .unmute / .desmutar : remove o mute do usuario no grupo",
                 "- .clear / .limparmsgs [numero] : apaga mensagens recentes do usuario no grupo",
@@ -1714,18 +1714,19 @@ def on_message(c: NewClient, message: MessageEv):
                 "- .sudo [numero] : da permissao de usar comandos de adm de grupo",
                 "- .unsudo / .nosudo [numero] : remove superpoderes do usuario",
                 "- .logs : envia as ultimas 20 linhas do bot.log no seu privado",
-                "- .todos / .tagall <msg> : marca todos no grupo silenciosamente",
+                "- .tagall / .todos <msg> : marca todos no grupo silenciosamente",
                 "- .iastart [instrucao] : ativa resposta automatica da IA neste chat",
                 "- .iastop : desativa resposta automatica da IA neste chat",
                 "- .iapersonalidade <texto|reset> : define o jeito da IA responder",
                 "- .iaon / .iaoff : libera ou bloqueia .ia para todos no grupo",
-                "- .ialista / .iastatus : lista chats com IA automatica e .iaon",
+                "- .iastatus / .ialista : lista chats com IA automatica e .iaon",
                 "- .antidelete : ativa anti-delete e anti-edit em grupos",
                 "- .stopantidelete : desativa anti-delete e anti-edit em grupos",
-                "- .ver / .view / .save : resgata midia marcada para o seu privado",
-                "- .pausar / .despausar : pausa ou retoma o bot para todos os outros usuarios",
+                "- .view / .save / .ver : resgata midia marcada para o seu privado",
+                "- .pause / .pausar : pausa o bot para todos os outros usuarios",
+                "- .resume / .despausar / .continuar : retoma o bot normalmente",
                 "- .restart / .reiniciar : reinicia mantendo a sessao",
-                "- .desligar / .encerrar / .stop / .shutdown : desliga e apaga a sessao",
+                "- .shutdown / .stop / .desligar / .encerrar : desliga e apaga a sessao",
             ])
         c.reply_message("\n".join(linhas), message, to=chat_clean)
         return
@@ -1762,7 +1763,7 @@ def on_message(c: NewClient, message: MessageEv):
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".lembrete", ".remind"]):
         if not (is_from_me or db.is_sudo([sender_number, sender.User])):
             if not is_group:
-                c.reply_message("sai dai bixo, so quem tem .sudo pode usar isso", message, to=chat_clean)
+                c.reply_message("Permissao negada: este comando e exclusivo para usuarios com .sudo ou o administrador.", message, to=chat_clean)
             return
 
         partes = texto_mensagem.split(None, 2)
@@ -1975,7 +1976,7 @@ def on_message(c: NewClient, message: MessageEv):
 
     def bloquear_nao_autorizado():
         if not is_group:
-            c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
+            c.reply_message("Voce nao possui creditos suficientes. Solicite ao administrador.", message, to=chat_clean)
 
     def descontar_credito_usuario():
         if not is_from_me:
@@ -1985,12 +1986,12 @@ def on_message(c: NewClient, message: MessageEv):
 
     if texto_lower == ".mendingo":
         if is_from_me:
-            c.reply_message("voce e o dono, nao precisa mendigar credito", message, to=chat_clean)
+            c.reply_message("Voce e o administrador e ja possui creditos ilimitados.", message, to=chat_clean)
             return
         if db.try_claim_mendingo(chaves_usuario, 2):
-            c.reply_message("ta bom mendingo, toma ai 2 creditos (so dessa vez)", message, to=chat_clean)
+            c.reply_message("Bonus de 2 creditos concedido com sucesso (uso unico).", message, to=chat_clean)
         else:
-            c.reply_message("sai dai mendingo, ja pegou seus 2 creditos", message, to=chat_clean)
+            c.reply_message("Voce ja resgatou seu bonus unico de 2 creditos.", message, to=chat_clean)
         return
 
     if texto_lower in [".saldo", ".creditos"]:
@@ -2010,7 +2011,7 @@ def on_message(c: NewClient, message: MessageEv):
                 if db.try_reserve_trial(chaves_usuario):
                     usando_trial = True
                 else:
-                    c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
+                    c.reply_message("Voce nao possui creditos suficientes. Solicite ao administrador.", message, to=chat_clean)
                     return
 
         quoted_msg, _ = obter_mensagem_citada(raw_msg)
@@ -2105,7 +2106,7 @@ def on_message(c: NewClient, message: MessageEv):
         if not is_from_me:
             credito_reservado = db.try_reserve_credit(chaves_usuario)
             if not credito_reservado:
-                c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
+                c.reply_message("Voce nao possui creditos suficientes. Solicite ao administrador.", message, to=chat_clean)
                 return
 
         recortar = not (texto_lower == ".fign" or texto_lower.startswith(".fign "))
@@ -2174,7 +2175,7 @@ def on_message(c: NewClient, message: MessageEv):
         if not is_from_me:
             credito_reservado = db.try_reserve_credit(chaves_usuario)
             if not credito_reservado:
-                c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
+                c.reply_message("Voce nao possui creditos suficientes. Solicite ao administrador.", message, to=chat_clean)
                 return
 
         args_roubar = texto_mensagem.split(" ", 1)[1].strip() if " " in texto_mensagem else ""
