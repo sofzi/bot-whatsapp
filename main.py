@@ -4,6 +4,7 @@ import sys
 import json
 import time
 import glob
+import base64
 import shutil
 import subprocess
 import threading
@@ -343,6 +344,8 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
 
 # Controle do monitoramento em grupos (carregado do database.json para persistir)
 antidelete_grupos_global, antidelete_grupos_ativos = db.get_antidelete_config()
+antilink_grupos = db.get_antilink_groups()
+antilink_lock = threading.Lock()
 bot_pausado = db.is_bot_paused()
 
 # Inicializa cliente do WhatsApp
@@ -774,6 +777,18 @@ def on_message(c: NewClient, message: MessageEv):
                 c.revoke_message(chat, JIDToNonAD(sender), msg_id)
             except Exception as err:
                 print(f"[Mute] Erro ao apagar mensagem de +{sender_number}: {err}")
+            return
+
+    # Anti-link: apaga links de outros grupos de WhatsApp enviados por nao-admins
+    if is_group and not is_from_me and texto_lower and "chat.whatsapp.com/" in texto_lower:
+        with antilink_lock:
+            antilink_ativo = chat.User in antilink_grupos
+        if antilink_ativo and not eh_admin_do_grupo(c, chat, sender_number, sender.User):
+            try:
+                c.revoke_message(chat, JIDToNonAD(sender), msg_id)
+                c.send_message(chat_clean, "Links de outros grupos nao sao permitidos aqui.")
+            except Exception as err:
+                print(f"[Anti-Link] Erro ao apagar link de +{sender_number}: {err}")
             return
 
     # Lista de comandos exclusivos do dono (PT e EN)
@@ -1476,7 +1491,7 @@ def on_message(c: NewClient, message: MessageEv):
         ".ban", ".kick", ".add", ".adicionar", ".promover", ".promote",
         ".rebaixar", ".demote", ".fechar", ".close", ".abrir", ".open",
         ".link", ".invitelink", ".apagar", ".del", ".mute", ".mutar",
-        ".unmute", ".desmutar", ".clear", ".limparmsgs",
+        ".unmute", ".desmutar", ".clear", ".limparmsgs", ".antilink",
     )
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in comandos_grupo_adm):
         if not is_group:
@@ -1700,6 +1715,27 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message(f"{apagadas} mensagem(ns) de +{alvo_num} apagada(s).", message, to=chat_clean)
             return
 
+        # .antilink [on|off] (liga/desliga bloqueio de links de outros grupos neste grupo)
+        if texto_lower == ".antilink" or texto_lower.startswith(".antilink "):
+            arg_al = texto_lower.split(" ", 1)[1].strip() if " " in texto_lower else ""
+            with antilink_lock:
+                if arg_al in ["on", "ativar", "1"]:
+                    novo_estado = True
+                elif arg_al in ["off", "desativar", "0"]:
+                    novo_estado = False
+                else:
+                    novo_estado = chat.User not in antilink_grupos
+                if novo_estado:
+                    antilink_grupos.add(chat.User)
+                else:
+                    antilink_grupos.discard(chat.User)
+            db.set_antilink_group(chat.User, novo_estado)
+            if novo_estado:
+                c.reply_message("Anti-link ativado neste grupo.", message, to=chat_clean)
+            else:
+                c.reply_message("Anti-link desativado neste grupo.", message, to=chat_clean)
+            return
+
     # 3. Comando .comandos / .ajuda / .help / .commands
     if texto_lower in [".comandos", ".ajuda", ".help", ".commands", ".menu"]:
         linhas = [
@@ -1707,11 +1743,13 @@ def on_message(c: NewClient, message: MessageEv):
             "- .audiosticker / .soundsticker / .figsom : cria figurinha com som (video ou link, ate 10s)",
             "- .fig / .sticker : cria figurinha normal de foto ou video",
             "- .fign : cria figurinha mantendo a proporcao original (sem recortar)",
+            "- .roubar / .take [pack | autor] : rouba figurinha mudando o nome do pacote",
             "- .toimg / .parafoto : converte figurinha respondida em foto ou video",
             "- .baixar / .download / .dl <link> : baixa video de TikTok, Reels, Shorts, etc.",
             "- .mp3 / .audio <link ou video> : baixa audio MP3 (YouTube, SoundCloud, Spotify)",
             "- .lembrete / .remind <tempo> <msg> : agenda um lembrete (ex: 30m, 2h, 10s)",
-            "- .ia <pergunta> : pergunta algo para a IA (Gemini)",
+            "- .ia <pergunta> : pergunta algo para a IA (Gemini, aceita foto)",
+            "- .saldo / .creditos : mostra quantos creditos voce tem",
             "- .mendingo : ganha 2 creditos gratis (1 vez por pessoa)",
             "- .ping : mostra o tempo de resposta em ms",
             "- .comandos / .help : lista os comandos",
@@ -1739,6 +1777,7 @@ def on_message(c: NewClient, message: MessageEv):
                 "- .mute / .mutar [tempo] : apaga mensagens do alvo silenciosamente (padrao 5m)",
                 "- .unmute / .desmutar : remove o mute do usuario no grupo",
                 "- .clear / .limparmsgs [numero] : apaga mensagens recentes do usuario no grupo",
+                "- .antilink [on|off] : apaga links de outros grupos mandados por nao-admins",
                 "- .sudo [numero] : da permissao de usar comandos de adm de grupo",
                 "- .unsudo / .nosudo [numero] : remove superpoderes do usuario",
                 "- .logs : envia as ultimas 20 linhas do bot.log no seu privado",
@@ -1853,22 +1892,46 @@ def on_message(c: NewClient, message: MessageEv):
         quoted_msg, _ = obter_mensagem_citada(raw_msg)
         texto_citado = (extract_text(quoted_msg) or "").strip() if quoted_msg else ""
 
-        if not pergunta and not texto_citado:
-            c.reply_message("Uso: .ia <sua pergunta> (ou responda a uma mensagem com .ia)", message, to=chat_clean)
+        img_target = None
+        if has_field(raw_msg, "imageMessage"):
+            img_target = raw_msg
+        elif quoted_msg and has_field(quoted_msg, "imageMessage"):
+            img_target = quoted_msg
+
+        if not pergunta and not texto_citado and not img_target:
+            c.reply_message("Uso: .ia <sua pergunta> (ou responda a uma mensagem/foto com .ia)", message, to=chat_clean)
             return
 
         if texto_citado and pergunta:
             prompt_final = f"Mensagem citada: {texto_citado[:500]}\n\nPergunta: {pergunta[:600]}"
         elif texto_citado:
             prompt_final = f"Analise ou responda a esta mensagem: {texto_citado[:600]}"
-        else:
+        elif pergunta:
             prompt_final = pergunta[:600]
+        else:
+            prompt_final = "Descreva ou analise esta imagem."
 
-        _, resp_ia = chamar_gemini(
-            [{"role": "user", "parts": [{"text": prompt_final}]}],
-            custom_instruction=db.get_ia_personality(),
-        )
-        c.reply_message(resp_ia, message, to=chat_clean)
+        parts_ia = [{"text": prompt_final}]
+        img_ia_path = os.path.join(TEMP_DIR, f"ia_img_{msg_id}.jpg")
+        try:
+            if img_target:
+                c.download_any(img_target, img_ia_path)
+                if os.path.exists(img_ia_path):
+                    with open(img_ia_path, "rb") as f_img:
+                        img_b64 = base64.b64encode(f_img.read()).decode("ascii")
+                    parts_ia.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
+
+            _, resp_ia = chamar_gemini(
+                [{"role": "user", "parts": parts_ia}],
+                custom_instruction=db.get_ia_personality(),
+            )
+            c.reply_message(resp_ia, message, to=chat_clean)
+        finally:
+            if os.path.exists(img_ia_path):
+                try:
+                    os.remove(img_ia_path)
+                except Exception:
+                    pass
         return
 
     # 4D. Resposta automatica da IA quando .iastart estiver ativo neste chat
@@ -1936,6 +1999,15 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message("ta bom mendingo, toma ai 2 creditos (so dessa vez)", message, to=chat_clean)
         else:
             c.reply_message("sai dai mendingo, ja pegou seus 2 creditos", message, to=chat_clean)
+        return
+
+    # 4F. Comando .saldo / .creditos (mostra os creditos restantes do usuario)
+    if texto_lower in [".saldo", ".creditos"]:
+        if is_from_me:
+            c.reply_message("Voce e o dono, tem creditos ilimitados.", message, to=chat_clean)
+            return
+        saldo = max((db.get_credits(k) for k in chaves_usuario if k), default=0)
+        c.reply_message(f"Voce tem {saldo} credito(s) restante(s).", message, to=chat_clean)
         return
 
     # 5. Comando .audiosticker / .soundsticker / .figsom (1 uso gratis para qualquer pessoa, depois exige autorizacao)
@@ -2093,6 +2165,51 @@ def on_message(c: NewClient, message: MessageEv):
                         os.remove(f)
                     except Exception:
                         pass
+        return
+
+    # 6B. Comando .roubar / .take [pack | autor] (rouba figurinha respondida mudando EXIF)
+    if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".roubar", ".take"]):
+        quoted_msg, _ = obter_mensagem_citada(raw_msg)
+        if not quoted_msg or not has_field(quoted_msg, "stickerMessage"):
+            c.reply_message("Responda a uma figurinha com .roubar [pacote | autor]", message, to=chat_clean)
+            return
+
+        credito_reservado = None
+        if not is_from_me:
+            credito_reservado = db.try_reserve_credit(chaves_usuario)
+            if not credito_reservado:
+                c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
+                return
+
+        args_roubar = texto_mensagem.split(" ", 1)[1].strip() if " " in texto_mensagem else ""
+        if "|" in args_roubar:
+            p_pack, p_autor = [x.strip() for x in args_roubar.split("|", 1)]
+        elif args_roubar:
+            p_pack, p_autor = args_roubar, "bot"
+        else:
+            p_pack = f"+{owner_number}" if owner_number else "sticker"
+            p_autor = "bot"
+
+        roubar_webp = os.path.join(TEMP_DIR, f"roubar_{msg_id}.webp")
+        try:
+            c.download_any(quoted_msg, roubar_webp)
+            if os.path.exists(roubar_webp):
+                c.send_sticker(chat_clean, roubar_webp, name=p_pack or "sticker", packname=p_autor or "bot", passthrough=True)
+            else:
+                if credito_reservado:
+                    db.refund_credit(credito_reservado)
+                c.reply_message("Nao foi possivel baixar a figurinha.", message, to=chat_clean)
+        except Exception as e:
+            print(f"Erro no comando .roubar: {e}")
+            if credito_reservado:
+                db.refund_credit(credito_reservado)
+            c.reply_message("Erro ao roubar a figurinha.", message, to=chat_clean)
+        finally:
+            if os.path.exists(roubar_webp):
+                try:
+                    os.remove(roubar_webp)
+                except Exception:
+                    pass
         return
 
     # 7. Comando .toimg / .parafoto (converte figurinha respondida em imagem ou video)

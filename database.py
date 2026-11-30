@@ -322,6 +322,23 @@ def set_bot_paused(paused: bool):
         db["bot_paused"] = bool(paused)
         _save_db_unlocked(db)
 
+# Carrega grupos com .antilink ativo
+def get_antilink_groups() -> set:
+    db = load_db()
+    return set(db.get("antilink_groups", []))
+
+# Ativa ou desativa .antilink em um grupo
+def set_antilink_group(chat_id: str, enabled: bool):
+    with _db_lock:
+        db = _load_db_unlocked()
+        groups = set(db.get("antilink_groups", []))
+        if enabled:
+            groups.add(chat_id)
+        else:
+            groups.discard(chat_id)
+        db["antilink_groups"] = sorted(list(groups))
+        _save_db_unlocked(db)
+
 # Concede 2 creditos uma unica vez pelo comando .mendingo de forma atomica
 def try_claim_mendingo(user_ids: list, credits: int = 2) -> bool:
     valid_ids = [u for u in user_ids if u]

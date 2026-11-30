@@ -10,11 +10,13 @@ Bot de WhatsApp em Python para criacao de figurinhas com som, download de videos
   - Todo usuario novo tem direito a 1 figurinha com som gratuita. Apos usar, precisa ser autorizado pelo adm com `.authorize`.
 - `.fig` / `.sticker`: cria figurinha normal de foto ou video enviado/respondido.
 - `.fign`: cria figurinha mantendo a proporcao original da foto ou video (sem recortar).
+- `.roubar` / `.take [pacote | autor]`: rouba uma figurinha respondida mudando o nome do pacote e autor no EXIF.
 - `.toimg` / `.parafoto`: converte uma figurinha respondida de volta em imagem (PNG) ou video (MP4).
 - `.baixar` / `.download` / `.dl <link>`: baixa videos do TikTok, Instagram Reels, YouTube Shorts, etc. e envia no chat.
 - `.mp3` / `.audio <link ou video>`: baixa apenas o audio em MP3 (YouTube, SoundCloud, Spotify track ou video respondido).
 - `.lembrete` / `.remind <tempo> <mensagem>`: agenda um lembrete (ex: `10s`, `30m`, `2h`, `1d`) e envia quando vencer.
-- `.ia <pergunta>`: faz uma pergunta para a IA (Gemini) ou responde analisando uma mensagem citada.
+- `.ia <pergunta>`: faz uma pergunta para a IA (Gemini) ou responde analisando uma mensagem/foto citada.
+- `.saldo` / `.creditos`: mostra quantos creditos restantes voce possui.
 - `.mendingo`: concede 2 creditos gratuitos uma unica vez por usuario.
 - `.ping`: responde com o tempo de resposta em milissegundos (ms).
 
@@ -38,6 +40,7 @@ Bot de WhatsApp em Python para criacao de figurinhas com som, download de videos
 - `.mute` / `.mutar [tempo]`: apaga silenciosamente as mensagens do usuario no grupo pelo tempo definido (padrao `5m`, somente admins reais ou o dono).
 - `.unmute` / `.desmutar`: remove o mute do usuario no grupo antes do tempo acabar.
 - `.clear` / `.limparmsgs [numero]`: apaga todas as mensagens recentes da pessoa marcada no grupo vistas pelo bot (somente admins reais ou o dono).
+- `.antilink [on|off]`: ativa ou desativa a remocao automatica de links de outros grupos (`chat.whatsapp.com`) enviados por nao-admins.
 - `.sudo [numero]`: concede permissao a um usuario para usar comandos de admin de grupo (exclusivo do dono).
 - `.unsudo` / `.nosudo` / `.removersudo [numero]`: remove os superpoderes de `.sudo` do usuario (exclusivo do dono).
 - `.logs`: envia as ultimas 20 linhas do `bot.log` no privado do dono.
