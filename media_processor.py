@@ -208,13 +208,49 @@ def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, ma
         print(f"Erro no yt_dlp: {e}")
         return "erro"
 
+def _garantir_mp4_compativel_whatsapp(mp4_path: str):
+    try:
+        probe = subprocess.run([FFMPEG_BIN, "-i", mp4_path], capture_output=True, text=True, errors="ignore")
+        info = probe.stderr or ""
+        tem_h264 = "Video: h264" in info and "yuv420p" in info
+        tem_aac = ("Audio: aac" in info) or ("Audio:" not in info)
+        if tem_h264 and tem_aac:
+            return
+
+        tmp_conv = mp4_path + ".conv.mp4"
+        cmd = [
+            FFMPEG_BIN,
+            "-y",
+            "-i", mp4_path,
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-crf", "23",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", "128k",
+            "-movflags", "+faststart",
+            tmp_conv,
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if res.returncode == 0 and os.path.exists(tmp_conv) and os.path.getsize(tmp_conv) > 0:
+            os.replace(tmp_conv, mp4_path)
+        elif os.path.exists(tmp_conv):
+            os.remove(tmp_conv)
+    except Exception as e:
+        print(f"Erro ao converter MP4 para padrao WhatsApp: {e}")
+
 def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int = 100, max_duration_sec: int = 600) -> tuple[bool, str]:
     try:
         if os.path.exists(output_mp4_path):
             os.remove(output_mp4_path)
 
         ydl_opts = {
-            "format": "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/bestvideo*+bestaudio/best",
+            "format": (
+                "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a][ext=m4a]/"
+                "best[height<=720][vcodec^=avc1][ext=mp4]/"
+                "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
+                "bestvideo[height<=720]+bestaudio/bestvideo*+bestaudio/best"
+            ),
             "outtmpl": output_mp4_path,
             "noplaylist": True,
             "quiet": True,
@@ -228,6 +264,7 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
         }
         status = _ytdlp_baixar_com_limite(url, ydl_opts, max_filesize_mb, max_duration_sec)
         if status == "ok" and os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
+            _garantir_mp4_compativel_whatsapp(output_mp4_path)
             return True, "ok"
         return False, status
     except Exception as e:
