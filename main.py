@@ -2044,7 +2044,7 @@ def on_message(c: NewClient, message: MessageEv):
         c.reply_message(f"Voce tem {saldo} credito(s) restante(s).", message, to=chat_clean)
         return
 
-    if any(cmd in texto_lower for cmd in [".audiosticker", ".soundsticker", ".figsom"]):
+    if any(cmd in texto_lower.split() for cmd in [".audiosticker", ".soundsticker", ".figsom"]):
         usando_trial = False
         credito_reservado = None
         if not is_from_me:
@@ -2055,6 +2055,12 @@ def on_message(c: NewClient, message: MessageEv):
                 else:
                     c.reply_message("Voce nao possui creditos suficientes. Solicite ao administrador.", message, to=chat_clean)
                     return
+
+        def _estornar_audiosticker():
+            if credito_reservado:
+                db.refund_credit(credito_reservado)
+            elif usando_trial:
+                db.refund_trial(chaves_usuario)
 
         quoted_msg, _ = obter_mensagem_citada(raw_msg)
         video_target = None
@@ -2069,16 +2075,14 @@ def on_message(c: NewClient, message: MessageEv):
             if has_field(quoted_msg.stickerMessage, "audioMessage"):
                 sticker_audio_target = quoted_msg
             else:
-                if credito_reservado:
-                    db.refund_credit(credito_reservado)
+                _estornar_audiosticker()
                 c.reply_message("Essa figurinha nao tem som. Para figurinha normal use .sticker", message, to=chat_clean)
                 return
         elif not url_alvo and quoted_msg:
             url_alvo = extrair_url(extract_text(quoted_msg))
 
         if not video_target and not sticker_audio_target and not url_alvo:
-            if credito_reservado:
-                db.refund_credit(credito_reservado)
+            _estornar_audiosticker()
             c.reply_message("Envie um video, responda a um video/figurinha com som ou cole um link junto com .audiosticker", message, to=chat_clean)
             return
 
@@ -2095,8 +2099,7 @@ def on_message(c: NewClient, message: MessageEv):
                 if os.path.exists(output_webp) and os.path.exists(output_audio):
                     enviar_figurinha_sonora_nativa(c, chat_clean, output_webp, output_audio, audio_dur, quoted=message)
                 else:
-                    if credito_reservado:
-                        db.refund_credit(credito_reservado)
+                    _estornar_audiosticker()
                     c.reply_message("Nao foi possivel baixar a figurinha com som.", message, to=chat_clean)
                 return
 
@@ -2107,8 +2110,7 @@ def on_message(c: NewClient, message: MessageEv):
                 _, motivo_dl = mp.download_social_video(url_alvo, input_video)
 
             if not os.path.exists(input_video):
-                if credito_reservado:
-                    db.refund_credit(credito_reservado)
+                _estornar_audiosticker()
                 if motivo_dl == "insuportado":
                     c.reply_message("Insuportado (limite: 100MB e 10min).", message, to=chat_clean)
                 else:
@@ -2125,14 +2127,12 @@ def on_message(c: NewClient, message: MessageEv):
                 else:
                     c.send_sticker(chat_clean, output_webp, name=nome_meta, packname="bot", passthrough=True)
             else:
-                if credito_reservado:
-                    db.refund_credit(credito_reservado)
+                _estornar_audiosticker()
                 c.reply_message("Nao foi possivel converter o video.", message, to=chat_clean)
 
         except Exception as e:
             print(f"Erro ao processar audiosticker: {e}")
-            if credito_reservado:
-                db.refund_credit(credito_reservado)
+            _estornar_audiosticker()
             c.reply_message("Erro ao processar o video.", message, to=chat_clean)
         finally:
             for temp_file in glob.glob(os.path.join(TEMP_DIR, f"*_{msg_id}*")):

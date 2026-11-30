@@ -93,6 +93,18 @@ def try_reserve_trial(user_ids: list) -> bool:
             _save_db_unlocked(db)
         return changed
 
+def refund_trial(user_ids: list):
+    valid_set = {u for u in user_ids if u}
+    if not valid_set:
+        return
+    with _db_lock:
+        db = _load_db_unlocked()
+        used = db.get("trial_used", [])
+        nova = [u for u in used if u not in valid_set]
+        if len(nova) != len(used):
+            db["trial_used"] = nova
+            _save_db_unlocked(db)
+
 def remove_authorization(user_id: str):
     with _db_lock:
         db = _load_db_unlocked()
