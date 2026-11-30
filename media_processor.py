@@ -7,10 +7,8 @@ import imageio_ffmpeg
 from PIL import Image
 import yt_dlp
 
-# Pega o caminho do binario do FFmpeg portatil
 FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 
-# Le a duracao em segundos de um arquivo de midia via ffmpeg
 def get_media_duration(input_path: str, default: float = 5.0) -> float:
     try:
         import re
@@ -22,11 +20,9 @@ def get_media_duration(input_path: str, default: float = 5.0) -> float:
         pass
     return default
 
-# Converte video para figurinha animada webp respeitando duracao do video (maximo 10s e 500 KB)
 def convert_video_to_sticker(input_path: str, output_webp_path: str, max_duration: int = 10, crop: bool = True) -> bool:
     dur = min(float(max_duration), get_media_duration(input_path, default=float(max_duration)))
 
-    # Escolhe o degrau inicial pela duracao para acertar na 1a tentativa sem perder tempo
     todos_degraus = [
         (15, 50, 512),
         (12, 40, 448),
@@ -76,7 +72,6 @@ def convert_video_to_sticker(input_path: str, output_webp_path: str, max_duratio
         print(f"Erro ao converter video em sticker: {e}")
         return False
 
-# Converte imagem estatica para figurinha webp 512x512 (preenchida com recorte ou mantendo proporcao original)
 def convert_image_to_sticker(input_path: str, output_webp_path: str, crop: bool = True) -> bool:
     try:
         if not crop:
@@ -103,7 +98,6 @@ def convert_image_to_sticker(input_path: str, output_webp_path: str, crop: bool 
         print(f"Erro ao converter imagem em sticker: {e}")
         return False
 
-# Converte figurinha webp de volta para imagem PNG (ou MP4 se for animada)
 def convert_sticker_to_media(input_webp_path: str, output_png_path: str, output_mp4_path: str) -> tuple[bool, str]:
     try:
         img = Image.open(input_webp_path)
@@ -114,7 +108,6 @@ def convert_sticker_to_media(input_webp_path: str, output_png_path: str, output_
             img.close()
             return os.path.exists(output_png_path), "image"
 
-        # Se for figurinha animada, extrai os quadros e monta um MP4
         frames_dir = input_webp_path + "_frames"
         os.makedirs(frames_dir, exist_ok=True)
         try:
@@ -153,7 +146,6 @@ def convert_sticker_to_media(input_webp_path: str, output_png_path: str, output_
         print(f"Erro ao converter sticker para midia: {e}")
         return False, ""
 
-# Extrai o audio do video respeitando sua duracao real (maximo 10s) em Ogg/Opus 48kHz
 def extract_audio(input_path: str, output_audio_path: str, max_duration: int = 10) -> tuple[bool, int]:
     try:
         cmd = [
@@ -172,7 +164,6 @@ def extract_audio(input_path: str, output_audio_path: str, max_duration: int = 1
         if result.returncode != 0 or not os.path.exists(output_audio_path) or os.path.getsize(output_audio_path) == 0:
             return False, 0
 
-        # Le a duracao real do audio extraido
         dur = max_duration
         probe = subprocess.run([FFMPEG_BIN, "-i", output_audio_path], capture_output=True, text=True, errors="ignore")
         import re
@@ -185,7 +176,6 @@ def extract_audio(input_path: str, output_audio_path: str, max_duration: int = 1
         print(f"Erro ao extrair audio: {e}")
         return False, 0
 
-# Verifica tamanho/duracao antes de baixar e executa o download via yt_dlp
 def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, max_duration_sec: int) -> str:
     limite_bytes = max_filesize_mb * 1024 * 1024
     try:
@@ -218,7 +208,6 @@ def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, ma
         print(f"Erro no yt_dlp: {e}")
         return "erro"
 
-# Baixa video curto de redes sociais (TikTok, Reels, Shorts, etc.) com limite de 100MB e 10min
 def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int = 100, max_duration_sec: int = 600) -> tuple[bool, str]:
     try:
         if os.path.exists(output_mp4_path):
@@ -245,7 +234,6 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
         print(f"Erro ao baixar video da URL: {e}")
         return False, "erro"
 
-# Extrai titulo/artista de um link do Spotify (oEmbed/meta) para buscar o audio equivalente
 def _resolver_busca_spotify(url: str) -> str | None:
     try:
         oembed_url = "https://open.spotify.com/oembed?url=" + urllib.parse.quote(url, safe="")
@@ -259,7 +247,6 @@ def _resolver_busca_spotify(url: str) -> str | None:
         pass
     return None
 
-# Extrai audio MP3 de um arquivo de video local via FFmpeg
 def extract_mp3_from_video(input_video_path: str, output_mp3_path: str, max_duration_sec: int = 600) -> bool:
     try:
         cmd = [
@@ -278,7 +265,6 @@ def extract_mp3_from_video(input_video_path: str, output_mp3_path: str, max_dura
         print(f"Erro ao extrair MP3 do video: {e}")
         return False
 
-# Baixa somente o audio em MP3 de YouTube, SoundCloud ou busca equivalente de link do Spotify (limite 100MB / 10min)
 def download_social_audio(url: str, output_mp3_path: str, max_filesize_mb: int = 100, max_duration_sec: int = 600) -> tuple[bool, str]:
     try:
         if os.path.exists(output_mp3_path):

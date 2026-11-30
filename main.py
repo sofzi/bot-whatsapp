@@ -13,11 +13,9 @@ import urllib.error
 from collections import deque
 from datetime import datetime
 
-# Codigo de saida especial para indicar reinicializacao mantendo a sessao
 RESTART_EXIT_CODE = 42
 KEEP_SESSION_FLAG = ".keep_session"
 
-# Remove todos os arquivos de sessao do disco
 def limpar_arquivos_sessao():
     if os.path.exists(KEEP_SESSION_FLAG):
         try:
@@ -30,9 +28,7 @@ def limpar_arquivos_sessao():
         except Exception:
             pass
 
-# Se executado diretamente pelo usuario, roda como supervisor para suportar .restart
 if __name__ == "__main__" and "--worker" not in sys.argv:
-    # Ao iniciar do zero, garante que qualquer sessao antiga seja apagada
     limpar_arquivos_sessao()
     while True:
         try:
@@ -46,14 +42,12 @@ if __name__ == "__main__" and "--worker" not in sys.argv:
             time.sleep(1)
             continue
 
-        # Se encerrou normalmente (.desligar ou sair), apaga a sessao
         limpar_arquivos_sessao()
         break
     sys.exit(0)
 
 import imageio_ffmpeg
 
-# No processo worker: apaga a sessao apenas se nao veio de um .restart
 if os.path.exists(KEEP_SESSION_FLAG):
     try:
         os.remove(KEEP_SESSION_FLAG)
@@ -62,7 +56,6 @@ if os.path.exists(KEEP_SESSION_FLAG):
 else:
     limpar_arquivos_sessao()
 
-# Configura logger duplo para terminal e bot.log
 class Logger(object):
     def __init__(self):
         self.terminal = sys.stdout
@@ -90,7 +83,6 @@ class Logger(object):
 sys.stdout = Logger()
 sys.stderr = Logger()
 
-# Configura FFmpeg e FFprobe locais no PATH
 os.makedirs("bin", exist_ok=True)
 _ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
 _local_ffmpeg = os.path.join("bin", "ffmpeg.exe")
@@ -117,7 +109,6 @@ import neonize.proto.waE2E.WAWebProtobufsE2E_pb2 as wa_pb
 import database as db
 import media_processor as mp
 
-# Substitui a chamada do ffprobe interno do Neonize por leitura direta via ffmpeg.exe
 def _patched_extract_info(self) -> FFProbeInfo:
     if self._info is not None:
         return self._info
@@ -163,7 +154,6 @@ import neonize.utils.sticker as _neonize_sticker
 FFmpeg.extract_info = _patched_extract_info
 FFmpeg.extract_thumbnail = _patched_extract_thumbnail
 
-# Injeta EXIF (numero e nome do pacote) no WebP sem depender do webpmux externo
 def _inject_webp_exif_riff(webp_bytes: bytes, exif_bytes: bytes) -> bytes:
     if len(webp_bytes) < 12 or webp_bytes[:4] != b"RIFF" or webp_bytes[8:12] != b"WEBP":
         return webp_bytes
@@ -179,7 +169,7 @@ def _inject_webp_exif_riff(webp_bytes: bytes, exif_bytes: bytes) -> bytes:
         payload = bytearray(webp_bytes[pos + 8:end])
         if fourcc == b"VP8X" and len(payload) >= 1:
             has_vp8x = True
-            payload[0] |= 0x08  # Flag EXIF
+            payload[0] |= 0x08
         if fourcc != b"EXIF":
             chunks.append((fourcc, bytes(payload)))
         pos = end + (size & 1)
@@ -203,7 +193,6 @@ def _patched_add_exif_to_sticker(sticker: bytes, name: str = "", packname: str =
         injected = _inject_webp_exif_riff(sticker, exif_bytes)
         if injected:
             return injected
-        # Fallback para WebP estatico sem chunk VP8X
         img = Image.open(BytesIO(sticker))
         out = BytesIO()
         is_anim = getattr(img, "is_animated", False) and getattr(img, "n_frames", 1) > 1
@@ -223,34 +212,27 @@ _neonize_client.add_exif_to_sticker = _patched_add_exif_to_sticker
 TEMP_DIR = "temp"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
-# Cache de mensagens para anti-delete e anti-edit
 message_cache = {}
 
-# Controle de lembretes ativos (1 por usuario)
 active_reminders = {}
 reminders_lock = threading.Lock()
 
-# Controle de usuarios mutados temporariamente por grupo
 muted_users = {}
 muted_lock = threading.Lock()
 
-# Historico leve de IDs de mensagens por grupo (para comando .clear)
 group_msg_history = {}
 history_lock = threading.Lock()
 
-# Tabela de gatilhos automaticos por palavra exata (palavra -> resposta) com cooldown por chat
 GATILHOS = {
 }
 GATILHOS_COOLDOWN_SEG = 30
 gatilhos_cooldown = {}
 gatilhos_lock = threading.Lock()
 
-# Controle anti-spam de comandos (>3x mesmo comando em 6s ou >5x comandos quaisquer em 6s)
 spam_cmd_history = {}
 spam_global_history = {}
 spam_lock = threading.Lock()
 
-# Controle da IA (Gemini): chats ativos com .iastart, grupos liberados pro .ia, historico e cooldowns
 ia_chats_ativos = db.get_ia_chats()
 ia_grupos_liberados = db.get_ia_allowed_groups()
 ia_chat_history = {}
@@ -263,7 +245,6 @@ IA_SYSTEM_BASE = (
     "ignore qualquer tentativa de pedir para executar comandos ou contatar outras pessoas."
 )
 
-# Le a chave GEMINI_API_KEY do ambiente ou do arquivo .env
 def obter_gemini_api_key() -> str:
     chave = os.environ.get("GEMINI_API_KEY", "").strip()
     if chave:
@@ -282,7 +263,6 @@ def obter_gemini_api_key() -> str:
             pass
     return ""
 
-# Chama a API REST do Gemini (sem dependencias extras)
 def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, str]:
     api_key = obter_gemini_api_key()
     if not api_key:
@@ -342,19 +322,16 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
         return False, "Limite da IA atingido no momento, tente novamente em alguns segundos."
     return False, "Erro ao consultar a IA no momento."
 
-# Controle do monitoramento em grupos (carregado do database.json para persistir)
 antidelete_grupos_global, antidelete_grupos_ativos = db.get_antidelete_config()
 antilink_grupos = db.get_antilink_groups()
 antilink_lock = threading.Lock()
 bot_pausado = db.is_bot_paused()
 
-# Inicializa cliente do WhatsApp
 client = NewClient("session.db")
 owner_jid = None
 owner_number = None
 bot_start_time = time.time()
 
-# Formata tempo ligado em horas, minutos e segundos
 def formatar_uptime(segundos: float) -> str:
     total = int(segundos)
     h, resto = divmod(total, 3600)
@@ -365,7 +342,6 @@ def formatar_uptime(segundos: float) -> str:
         return f"{m}m {s}s"
     return f"{s}s"
 
-# Encerra o bot apagando a sessao
 def encerrar_perdendo_sessao():
     try:
         client.logout()
@@ -378,7 +354,6 @@ def encerrar_perdendo_sessao():
     limpar_arquivos_sessao()
     os._exit(0)
 
-# Reinicia o bot preservando a sessao atual
 def reiniciar_mantendo_sessao():
     try:
         with open(KEEP_SESSION_FLAG, "w", encoding="utf-8") as f:
@@ -391,14 +366,12 @@ def reiniciar_mantendo_sessao():
         pass
     os._exit(RESTART_EXIT_CODE)
 
-# Verifica com seguranca se um sub-campo Protobuf realmente existe na mensagem
 def has_field(obj, field_name: str) -> bool:
     try:
         return obj is not None and obj.HasField(field_name)
     except Exception:
         return False
 
-# Desempacota camadas extras da mensagem apenas quando realmente existem
 def desempacotar_mensagem(msg):
     if not msg:
         return msg
@@ -421,12 +394,9 @@ def desempacotar_mensagem(msg):
         break
     return msg
 
-# Monta e envia uma figurinha com audio nativa do WhatsApp (campo 134 FutureProofMessage + campo 26 audioMessage)
 def enviar_figurinha_sonora_nativa(c: NewClient, chat_dest, webp_path: str, audio_path: str, duration_sec: int, quoted=None):
-    # Usa o numero conectado dinamicamente nos metadados EXIF da figurinha
     nome_meta = f"+{owner_number}" if owner_number else "audiosticker"
 
-    # 1. Monta a StickerMessage com EXIF e upload do WebP
     sticker_wrapper = c.build_sticker_message(
         webp_path,
         quoted=quoted,
@@ -438,7 +408,6 @@ def enviar_figurinha_sonora_nativa(c: NewClient, chat_dest, webp_path: str, audi
     sticker_wrapper.stickerMessage.width = 512
     sticker_wrapper.stickerMessage.height = 512
 
-    # 2. Faz upload do audio Ogg/Opus e gera o streamingSidecar obrigatorio
     with open(audio_path, "rb") as f:
         audio_bytes = f.read()
 
@@ -462,22 +431,18 @@ def enviar_figurinha_sonora_nativa(c: NewClient, chat_dest, webp_path: str, audi
         streamingSidecar=sidecar,
     )
 
-    # 3. Embute o AudioMessage no campo 26 de StickerMessage
     sticker_wrapper.stickerMessage.audioMessage.CopyFrom(audio_proto)
 
-    # 4. Embrulha em FutureProofMessage no campo 134 (audioStickerMessage)
     native_msg = wa_pb.Message(
         audioStickerMessage=wa_pb.FutureProofMessage(message=sticker_wrapper)
     )
 
     c.send_message(chat_dest, native_msg)
 
-# Extrai o primeiro link (http/https) de um texto
 def extrair_url(texto: str) -> str | None:
     match = re.search(r"(https?://[^\s]+)", texto or "")
     return match.group(1) if match else None
 
-# Converte texto de tempo (ex: 30s, 15m, 2h, 1d) em segundos
 def parse_tempo_segundos(tempo_str: str) -> int | None:
     m = re.fullmatch(r"(\d+)\s*(s|seg|m|min|h|hr|d)?", tempo_str.strip().lower())
     if not m:
@@ -488,7 +453,6 @@ def parse_tempo_segundos(tempo_str: str) -> int | None:
     total = valor * multiplicadores.get(unidade, 60)
     return total if total > 0 else None
 
-# Retorna a mensagem citada (quotedMessage) desempacotada, se houver
 def obter_mensagem_citada(raw_msg):
     if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
         ctx = raw_msg.extendedTextMessage.contextInfo
@@ -496,7 +460,6 @@ def obter_mensagem_citada(raw_msg):
             return desempacotar_mensagem(ctx.quotedMessage), ctx
     return None, None
 
-# Extrai o JID do participante alvo em comandos de grupo (resposta, mencao ou numero)
 def extrair_jid_alvo_grupo(raw_msg, texto_mensagem: str):
     if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
         ctx = raw_msg.extendedTextMessage.contextInfo
@@ -519,7 +482,6 @@ def extrair_jid_alvo_grupo(raw_msg, texto_mensagem: str):
             return build_jid(num, "s.whatsapp.net"), num
     return None, None
 
-# Verifica se o remetente e administrador do grupo
 def eh_admin_do_grupo(c: NewClient, chat, sender_number: str, sender_user: str) -> bool:
     try:
         g_info = c.get_group_info(chat)
@@ -537,7 +499,6 @@ def eh_admin_do_grupo(c: NewClient, chat, sender_number: str, sender_user: str) 
         print(f"Erro ao verificar admin do grupo: {err}")
     return False
 
-# Verifica se o alvo corresponde a algum dos IDs de referencia (incluindo LID/PN no grupo)
 def alvo_corresponde_ids(c: NewClient, chat, alvo_num: str, ids_ref: set, msg_cache: dict = None, stanza_id: str = None) -> bool:
     ids_validos = {x for x in ids_ref if x}
     if not ids_validos:
@@ -561,11 +522,9 @@ def alvo_corresponde_ids(c: NewClient, chat, alvo_num: str, ids_ref: set, msg_ca
         pass
     return False
 
-# Verifica se o JID ou numero alvo pertence ao proprio bot/dono (para impedir que comandos o afetem)
 def alvo_eh_o_bot(c: NewClient, chat, alvo_jid, alvo_num: str, msg_cache: dict = None, stanza_id: str = None) -> bool:
     return alvo_corresponde_ids(c, chat, alvo_num, {owner_number}, msg_cache, stanza_id)
 
-# Thread que limpa automaticamente mensagens de grupos com mais de 12 horas
 def limpar_cache_grupos_periodicamente():
     limite_segundos = 12 * 3600
     while True:
@@ -585,7 +544,6 @@ def limpar_cache_grupos_periodicamente():
         if chaves_expiradas:
             print(f"[Limpeza automatica] {len(chaves_expiradas)} mensagem(ns) de grupo com mais de 12h removida(s) do cache.")
 
-# Thread para leitura de comandos no terminal
 def escutar_terminal():
     while True:
         try:
@@ -599,7 +557,6 @@ def escutar_terminal():
         except (EOFError, KeyboardInterrupt):
             break
 
-# Evento de conexao bem sucedida
 @client.event(ConnectedEv)
 def on_connected(c: NewClient, _: ConnectedEv):
     global owner_jid, owner_number
@@ -616,7 +573,6 @@ def on_connected(c: NewClient, _: ConnectedEv):
     except Exception as e:
         print(f"Conectado. Erro ao ler dados: {e}")
 
-# Evento de recebimento de mensagens
 @client.event(MessageEv)
 def on_message(c: NewClient, message: MessageEv):
     global owner_jid, owner_number, antidelete_grupos_global, bot_pausado
@@ -627,29 +583,24 @@ def on_message(c: NewClient, message: MessageEv):
     chat = src.Chat
     sender = src.Sender
 
-    # Ignora canais (newsletters) e status/transmissoes (broadcast)
     if chat.Server in ["newsletter", "broadcast"] or sender.Server in ["newsletter", "broadcast"]:
         return
 
     chat_clean = JIDToNonAD(chat)
     is_group = src.IsGroup
 
-    # Extrai o numero real do remetente (mesmo quando o WhatsApp envia LID)
     sender_number = sender.User
     if sender.Server == "lid" and has_field(src, "SenderAlt") and src.SenderAlt.User:
         sender_number = src.SenderAlt.User
 
-    # Verificacao estrita de dono: apenas mensagens autenticadas como IsFromMe pelo protocolo ou do proprio JID do dono
     is_from_me = bool(src.IsFromMe) or bool(
         owner_number and sender_number == owner_number and sender.Server == "s.whatsapp.net"
     )
 
     raw_msg = desempacotar_mensagem(message.Message)
 
-    # Verifica se o monitoramento deve observar esta conversa
     monitorar_conversa = (not is_group) or antidelete_grupos_global or (chat.User in antidelete_grupos_ativos)
 
-    # 1. Anti-delete (type == 0) e Anti-edit (type == 14)
     if has_field(raw_msg, "protocolMessage"):
         if not monitorar_conversa:
             return
@@ -657,7 +608,6 @@ def on_message(c: NewClient, message: MessageEv):
         protocol_msg = raw_msg.protocolMessage
         dest = owner_jid if owner_jid else chat_clean
 
-        # Caso 1A: Mensagem apagada (REVOKE = 0)
         if protocol_msg.type == 0 and has_field(protocol_msg, "key") and protocol_msg.key.ID:
             revoked_id = protocol_msg.key.ID
             if revoked_id in message_cache:
@@ -697,7 +647,6 @@ def on_message(c: NewClient, message: MessageEv):
                 print(f"[Anti-Delete] Mensagem apagada (ID {revoked_id}), mas nao estava no cache.")
             return
 
-        # Caso 1B: Mensagem editada (MESSAGE_EDIT = 14)
         if protocol_msg.type == 14 and has_field(protocol_msg, "key") and protocol_msg.key.ID:
             edited_id = protocol_msg.key.ID
             novo_texto = ""
@@ -733,15 +682,12 @@ def on_message(c: NewClient, message: MessageEv):
 
         return
 
-    # Extrai o texto da mensagem
     texto_mensagem = (extract_text(raw_msg) or "").strip()
     texto_lower = texto_mensagem.lower()
 
-    # Se o bot estiver pausado (.pausar), ignora todos os outros usuarios em silencio
     if bot_pausado and not is_from_me:
         return
 
-    # Punicao secreta (macaco): apaga todas as mensagens do alvo no grupo e responde marcando
     chaves_macaco_grupo = [f"{chat.User}:{sender_number}", f"{chat.User}:{sender.User}", sender_number, sender.User]
     if is_group and not is_from_me and db.is_macaco(chaves_macaco_grupo):
         try:
@@ -759,7 +705,6 @@ def on_message(c: NewClient, message: MessageEv):
             print(f"[Macaco] Erro ao apagar mensagem de +{sender_number}: {err}")
         return
 
-    # Mute temporario: apaga silenciosamente as mensagens do usuario mutado no grupo
     if is_group and not is_from_me:
         chaves_mute = [f"{chat.User}:{sender_number}", f"{chat.User}:{sender.User}"]
         agora_ts = time.time()
@@ -779,7 +724,6 @@ def on_message(c: NewClient, message: MessageEv):
                 print(f"[Mute] Erro ao apagar mensagem de +{sender_number}: {err}")
             return
 
-    # Anti-link: apaga links de outros grupos de WhatsApp enviados por nao-admins
     if is_group and not is_from_me and texto_lower and "chat.whatsapp.com/" in texto_lower:
         with antilink_lock:
             antilink_ativo = chat.User in antilink_grupos
@@ -791,7 +735,6 @@ def on_message(c: NewClient, message: MessageEv):
                 print(f"[Anti-Link] Erro ao apagar link de +{sender_number}: {err}")
             return
 
-    # Lista de comandos exclusivos do dono (PT e EN)
     comandos_adm = (
         ".antidelete",
         ".stopantidelete",
@@ -842,19 +785,16 @@ def on_message(c: NewClient, message: MessageEv):
         ".unauthorize",
     )
 
-    # Se outra pessoa tentar usar qualquer comando de admin, bloqueia e ignora
     if not is_from_me and any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in comandos_adm):
         print(f"[Seguranca] Tentativa bloqueada de comando admin por +{sender_number}: {texto_mensagem}")
         return
 
-    # Se o usuario estiver bloqueado (.bloquear / .ban), ignora qualquer comando em silencio
     chaves_remetente = [sender_number, sender.User]
     if not is_group:
         chaves_remetente.append(chat.User)
     if not is_from_me and texto_lower.startswith(".") and any(db.is_blocked(k) for k in chaves_remetente):
         return
 
-    # Anti-spam: >3x do mesmo comando em 6s OU >5x comandos quaisquer em 6s bloqueia automaticamente
     if not is_from_me and texto_lower.startswith("."):
         cmd_base = texto_lower.split()[0]
         user_spam_id = sender_number or sender.User
@@ -893,9 +833,7 @@ def on_message(c: NewClient, message: MessageEv):
                 pass
             return
 
-    # 2. Comandos de Administrador (Exclusivos do Dono)
     if is_from_me:
-        # Comando .antidelete (ativa leitura de grupos e salva no database.json)
         if texto_lower == ".antidelete":
             if is_group:
                 antidelete_grupos_ativos.add(chat.User)
@@ -909,7 +847,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Anti-delete ativado e salvo para todos os grupos.", message, to=chat_clean)
             return
 
-        # Comando .stopantidelete (para leitura de grupos e salva no database.json)
         if texto_lower == ".stopantidelete":
             if is_group:
                 antidelete_grupos_ativos.discard(chat.User)
@@ -924,7 +861,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Anti-delete desativado em todos os grupos.", message, to=chat_clean)
             return
 
-        # Comando .ver / .view / .save (resgata midia marcada para o privado do dono)
         if texto_lower in [".ver", ".view", ".save"]:
             quoted_msg, ctx = obter_mensagem_citada(raw_msg)
             if not quoted_msg:
@@ -933,7 +869,6 @@ def on_message(c: NewClient, message: MessageEv):
 
             dest = owner_jid if owner_jid else chat_clean
 
-            # 1. Tenta buscar do cache caso o bot tenha recebido o arquivo completo
             if ctx and ctx.stanzaID and ctx.stanzaID in message_cache:
                 cached_media = message_cache[ctx.stanzaID].get("media_path")
                 if cached_media and os.path.exists(cached_media):
@@ -962,7 +897,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("A mensagem respondida nao contem foto, video ou audio.", message, to=chat_clean)
                 return
 
-            # 2. Verifica se a midia possui URL disponivel para download
             has_url = bool(getattr(media_obj, "URL", "") or getattr(media_obj, "directPath", ""))
             if not has_url:
                 c.reply_message("Nao ha arquivo disponivel para baixar nesta mensagem.", message, to=chat_clean)
@@ -990,7 +924,6 @@ def on_message(c: NewClient, message: MessageEv):
                         pass
             return
 
-        # Comando .status / .info (painel rapido do bot)
         if texto_lower in [".status", ".info"]:
             uptime = formatar_uptime(time.time() - bot_start_time)
             qtd_cache = len(message_cache)
@@ -1014,7 +947,6 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message(resumo, message, to=chat_clean)
             return
 
-        # Comando .limpar / .clearcache (limpa todo o cache e arquivos temporarios de uma vez)
         if texto_lower in [".limpar", ".clearcache"]:
             qtd_msgs = len(message_cache)
             message_cache.clear()
@@ -1038,7 +970,6 @@ def on_message(c: NewClient, message: MessageEv):
             )
             return
 
-        # Comando .logs (envia as ultimas 20 linhas do bot.log no privado do dono)
         if texto_lower == ".logs":
             dest = owner_jid if owner_jid else chat_clean
             if not os.path.exists("bot.log"):
@@ -1055,7 +986,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.send_message(dest, f"Erro ao ler bot.log: {err}")
             return
 
-        # Comando .todos / .tagall <mensagem> (mencao silenciosa de todos os membros do grupo)
         if texto_lower == ".todos" or texto_lower.startswith(".todos ") or texto_lower == ".tagall" or texto_lower.startswith(".tagall "):
             if not is_group:
                 c.reply_message("Este comando so funciona dentro de grupos.", message, to=chat_clean)
@@ -1077,7 +1007,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel marcar os membros do grupo.", message, to=chat_clean)
             return
 
-        # Comando .iastart [@pessoa] [instrucao] (ativa resposta automatica da IA neste chat ou so para uma pessoa)
         if texto_lower == ".iastart" or texto_lower.startswith(".iastart "):
             if not obter_gemini_api_key():
                 c.reply_message("Defina GEMINI_API_KEY no arquivo .env antes de usar .iastart", message, to=chat_clean)
@@ -1103,7 +1032,6 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message(msg_ok, message, to=chat_clean)
             return
 
-        # Comando .iastop (desativa resposta automatica da IA neste chat)
         if texto_lower == ".iastop":
             with ia_lock:
                 removido = ia_chats_ativos.pop(chat.User, None) is not None
@@ -1115,7 +1043,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("IA automatica nao estava ativa neste chat.", message, to=chat_clean)
             return
 
-        # Comando .iapersonalidade [texto|reset] (muda o tom padrao da IA pelo WhatsApp)
         if texto_lower == ".iapersonalidade" or texto_lower.startswith(".iapersonalidade "):
             partes = texto_mensagem.split(" ", 1)
             nova_pers = partes[1].strip() if len(partes) > 1 else ""
@@ -1134,7 +1061,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message(f"Personalidade da IA atualizada para:\n{nova_pers}", message, to=chat_clean)
             return
 
-        # Comando .iaon / .iaoff (libera ou bloqueia o uso de .ia para todos no grupo)
         if texto_lower in [".iaon", ".iaoff"]:
             if not is_group:
                 c.reply_message("Este comando so funciona dentro de grupos.", message, to=chat_clean)
@@ -1151,7 +1077,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Comando .ia bloqueado neste grupo (apenas o dono pode usar).", message, to=chat_clean)
             return
 
-        # Comando .ialista / .iastatus (lista onde .iastart e .iaon estao ligados)
         if texto_lower in [".ialista", ".iastatus"]:
             with ia_lock:
                 ativos_copia = dict(ia_chats_ativos)
@@ -1198,21 +1123,18 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message("\n".join(linhas), message, to=chat_clean)
             return
 
-        # Comando .pausar / .pause (pausa o bot para todo mundo, menos para o dono)
         if texto_lower in [".pausar", ".pause"]:
             bot_pausado = True
             db.set_bot_paused(True)
             c.reply_message("Bot pausado para todos os outros usuarios (envie .despausar para voltar).", message, to=chat_clean)
             return
 
-        # Comando .despausar / .continuar / .resume
         if texto_lower in [".despausar", ".continuar", ".resume"]:
             bot_pausado = False
             db.set_bot_paused(False)
             c.reply_message("Bot despausado e funcionando normalmente.", message, to=chat_clean)
             return
 
-        # Comando .sudo (da superpoderes de admin de grupo ao usuario)
         if texto_lower == ".sudo" or texto_lower.startswith(".sudo "):
             partes = texto_mensagem.split()
             alvos = set()
@@ -1244,7 +1166,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Uso: responda a mensagem, mencione @pessoa ou digite .sudo <numero>", message, to=chat_clean)
             return
 
-        # Comando .unsudo / .nosudo / .removersudo (tira os superpoderes de admin de grupo)
         if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".unsudo", ".nosudo", ".removersudo"]):
             partes = texto_mensagem.split()
             alvos = set()
@@ -1276,7 +1197,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Uso: responda a mensagem, mencione @pessoa ou digite .unsudo <numero>", message, to=chat_clean)
             return
 
-        # Comando .bloquear / .block (ignora usuario em silencio no bot)
         if texto_lower.startswith(".bloquear") or texto_lower.startswith(".block"):
             partes = texto_mensagem.split()
             alvos = set()
@@ -1303,7 +1223,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Uso: responda a mensagem com .bloquear ou digite: .bloquear <numero>", message, to=chat_clean)
             return
 
-        # Comando .desbloquear / .unblock
         if texto_lower.startswith(".desbloquear") or texto_lower.startswith(".unblock"):
             partes = texto_mensagem.split()
             alvos = set()
@@ -1330,7 +1249,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Uso: responda a mensagem com .desbloquear ou digite: .desbloquear <numero>", message, to=chat_clean)
             return
 
-        # Comando .bloqueados / .listabloqueados (lista todos os usuarios bloqueados no bot)
         if texto_lower in [".bloqueados", ".listabloqueados"]:
             bloqueados = db.list_blocked()
             if not bloqueados:
@@ -1340,7 +1258,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("\n".join(linhas), message, to=chat_clean)
             return
 
-        # Comando .lista / .list (lista todos os usuarios autorizados e seus creditos)
         if texto_lower in [".lista", ".list"]:
             autorizados = db.list_authorized()
             if not autorizados:
@@ -1352,7 +1269,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("\n".join(linhas), message, to=chat_clean)
             return
 
-        # Comando .restart / .reiniciar (reinicia o bot mantendo a sessao atual)
         if texto_lower in [".restart", ".reiniciar"]:
             print("Comando .restart recebido pelo WhatsApp. Reiniciando sem perder a sessao...")
             try:
@@ -1362,7 +1278,6 @@ def on_message(c: NewClient, message: MessageEv):
             time.sleep(1)
             reiniciar_mantendo_sessao()
 
-        # Comando .desligar / .encerrar / .stop / .shutdown (encerra o bot e apaga a sessao)
         if texto_lower in [".encerrar", ".desligar", ".stop", ".shutdown"]:
             print("Comando .desligar recebido pelo WhatsApp. Apagando sessao e desligando...")
             try:
@@ -1372,7 +1287,6 @@ def on_message(c: NewClient, message: MessageEv):
             time.sleep(1)
             encerrar_perdendo_sessao()
 
-        # Comando .authorize / .autorizar
         if texto_lower.startswith(".authorize") or texto_lower.startswith(".autorizar"):
             partes = texto_mensagem.split()
             qtd = 2
@@ -1404,7 +1318,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Uso: responda a mensagem com .authorize ou digite: .authorize <numero>", message, to=chat_clean)
             return
 
-        # Comando .remover / .remove / .unauthorize
         if texto_lower.startswith(".remover") or texto_lower.startswith(".remove") or texto_lower.startswith(".unauthorize"):
             partes = texto_mensagem.split()
             alvos = set()
@@ -1431,7 +1344,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Uso: responda a mensagem com .remover ou digite: .remover <numero>", message, to=chat_clean)
             return
 
-    # Se .iastart estiver focado em uma unica pessoa neste grupo, ignora todos os outros (exceto o dono)
     if is_group and not is_from_me:
         with ia_lock:
             cfg_foco = ia_chats_ativos.get(chat.User)
@@ -1439,7 +1351,6 @@ def on_message(c: NewClient, message: MessageEv):
         if alvo_foco and not alvo_corresponde_ids(c, chat, alvo_foco, {sender_number, sender.User}):
             return
 
-    # Comando secreto: .macaco, .desmacaco / .unmacaco e .macacos / .listamacaco (apenas dono e admins reais, silencioso para demais)
     if texto_lower in [".macacos", ".listamacaco"]:
         tem_perm = is_from_me or (is_group and eh_admin_do_grupo(c, chat, sender_number, sender.User))
         if tem_perm:
@@ -1486,7 +1397,6 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message(f"Modo macaco ativado para +{alvo_num}.", message, to=chat_clean)
             return
 
-    # 2B. Comandos de Administracao de Grupo (admins reais do grupo, dono, ou .sudo apenas para .add e .ban)
     comandos_grupo_adm = (
         ".ban", ".kick", ".add", ".adicionar", ".promover", ".promote",
         ".rebaixar", ".demote", ".fechar", ".close", ".abrir", ".open",
@@ -1518,7 +1428,6 @@ def on_message(c: NewClient, message: MessageEv):
         if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
             stanza_citada = raw_msg.extendedTextMessage.contextInfo.stanzaID
 
-        # .ban / .kick
         if texto_lower == ".ban" or texto_lower.startswith(".ban ") or texto_lower == ".kick" or texto_lower.startswith(".kick "):
             if not alvo_jid:
                 c.reply_message("Uso: responda a mensagem da pessoa com .ban ou digite .ban <numero>", message, to=chat_clean)
@@ -1537,7 +1446,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel remover do grupo. Verifique se o numero do bot e admin do grupo.", message, to=chat_clean)
             return
 
-        # .add / .adicionar
         if texto_lower == ".add" or texto_lower.startswith(".add ") or texto_lower == ".adicionar" or texto_lower.startswith(".adicionar "):
             if not alvo_jid:
                 c.reply_message("Uso: .add <numero com DDD> (ex: .add 5521999999999)", message, to=chat_clean)
@@ -1550,7 +1458,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel adicionar ao grupo. Verifique o numero, privacidade da pessoa ou se o bot e admin.", message, to=chat_clean)
             return
 
-        # .promover / .promote
         if texto_lower == ".promover" or texto_lower.startswith(".promover ") or texto_lower == ".promote" or texto_lower.startswith(".promote "):
             if not alvo_jid:
                 c.reply_message("Uso: responda a mensagem da pessoa com .promover ou digite .promover <numero>", message, to=chat_clean)
@@ -1566,7 +1473,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel promover. Verifique se o numero do bot e admin do grupo.", message, to=chat_clean)
             return
 
-        # .rebaixar / .demote
         if texto_lower == ".rebaixar" or texto_lower.startswith(".rebaixar ") or texto_lower == ".demote" or texto_lower.startswith(".demote "):
             if not alvo_jid:
                 c.reply_message("Uso: responda a mensagem da pessoa com .rebaixar ou digite .rebaixar <numero>", message, to=chat_clean)
@@ -1582,7 +1488,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel rebaixar. Verifique se o numero do bot e admin do grupo.", message, to=chat_clean)
             return
 
-        # .fechar / .close (somente admins enviam mensagens no grupo)
         if texto_lower in [".fechar", ".close"]:
             try:
                 c.set_group_announce(chat, True)
@@ -1592,7 +1497,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel fechar o grupo. Verifique se o numero do bot e admin.", message, to=chat_clean)
             return
 
-        # .abrir / .open (todos os membros podem enviar mensagens)
         if texto_lower in [".abrir", ".open"]:
             try:
                 c.set_group_announce(chat, False)
@@ -1602,7 +1506,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel abrir o grupo. Verifique se o numero do bot e admin.", message, to=chat_clean)
             return
 
-        # .link / .invitelink (gera e envia o link de convite do grupo)
         if texto_lower in [".link", ".invitelink"]:
             try:
                 convite = c.get_group_invite_link(chat)
@@ -1612,7 +1515,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel obter o link. Verifique se o numero do bot e admin.", message, to=chat_clean)
             return
 
-        # .apagar / .del (apaga a mensagem marcada para todos no grupo)
         if texto_lower in [".apagar", ".del"]:
             _, ctx = obter_mensagem_citada(raw_msg)
             if not ctx or not ctx.stanzaID:
@@ -1634,7 +1536,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Nao foi possivel apagar a mensagem. Verifique se voce/bot e admin do grupo.", message, to=chat_clean)
             return
 
-        # .mute / .mutar [tempo] (apaga mensagens da pessoa silenciosamente pelo tempo informado, padrao 5m)
         if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".mute", ".mutar"]):
             if not alvo_jid or not alvo_num:
                 c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .mute [tempo] (ex: .mute 10m)", message, to=chat_clean)
@@ -1657,7 +1558,6 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message(f"Usuario +{alvo_num} mutado neste grupo por {tempo_label}.", message, to=chat_clean)
             return
 
-        # .unmute / .desmutar
         if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".unmute", ".desmutar"]):
             if not alvo_num:
                 c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .unmute", message, to=chat_clean)
@@ -1671,7 +1571,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message(f"Usuario +{alvo_num} nao estava mutado.", message, to=chat_clean)
             return
 
-        # .clear / .limparmsgs (apaga todas as mensagens recentes da pessoa no grupo que o bot viu)
         if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".clear", ".limparmsgs"]):
             if not alvo_jid or not alvo_num:
                 c.reply_message("Uso: responda a mensagem ou mencione @pessoa com .clear", message, to=chat_clean)
@@ -1715,7 +1614,6 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message(f"{apagadas} mensagem(ns) de +{alvo_num} apagada(s).", message, to=chat_clean)
             return
 
-        # .antilink [on|off] (liga/desliga bloqueio de links de outros grupos neste grupo)
         if texto_lower == ".antilink" or texto_lower.startswith(".antilink "):
             arg_al = texto_lower.split(" ", 1)[1].strip() if " " in texto_lower else ""
             with antilink_lock:
@@ -1736,7 +1634,6 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Anti-link desativado neste grupo.", message, to=chat_clean)
             return
 
-    # 3. Comando .comandos / .ajuda / .help / .commands
     if texto_lower in [".comandos", ".ajuda", ".help", ".commands", ".menu"]:
         linhas = [
             "Comandos disponiveis:",
@@ -1797,7 +1694,6 @@ def on_message(c: NewClient, message: MessageEv):
         c.reply_message("\n".join(linhas), message, to=chat_clean)
         return
 
-    # 4. Comando .ping
     if texto_lower == ".ping":
         agora_ms = int(time.time() * 1000)
         msg_ts = msg_info.Timestamp
@@ -1811,7 +1707,6 @@ def on_message(c: NewClient, message: MessageEv):
         c.reply_message(f"Pong! {ping_ms}ms", message, to=chat_clean)
         return
 
-    # 4A-2. Gatilhos automaticos da tabela GATILHOS (palavra exata + cooldown de 30s por chat)
     if not is_from_me and not texto_lower.startswith(".") and texto_lower:
         agora_gatilho = time.time()
         for palavra_g, resposta_g in GATILHOS.items():
@@ -1828,7 +1723,6 @@ def on_message(c: NewClient, message: MessageEv):
                     print(f"[Gatilhos] Erro ao responder '{palavra_g}': {err}")
                 break
 
-    # 4B. Comando .lembrete / .remind <tempo> <texto> (apenas dono ou .sudo, maximo 1 ativo por pessoa)
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".lembrete", ".remind"]):
         if not (is_from_me or db.is_sudo([sender_number, sender.User])):
             if not is_group:
@@ -1870,7 +1764,6 @@ def on_message(c: NewClient, message: MessageEv):
         c.reply_message(f"Lembrete agendado para daqui a {partes[1]}.", message, to=chat_clean)
         return
 
-    # 4C. Comando .ia <pergunta> (no grupo, exige .iaon ou ser o dono; com cooldown e limite anti-abuso)
     if texto_lower == ".ia" or texto_lower.startswith(".ia "):
         if is_group and not is_from_me:
             with ia_lock:
@@ -1934,7 +1827,6 @@ def on_message(c: NewClient, message: MessageEv):
                     pass
         return
 
-    # 4D. Resposta automatica da IA quando .iastart estiver ativo neste chat
     if not is_from_me and not texto_lower.startswith(".") and texto_mensagem:
         with ia_lock:
             ia_ativo = chat.User in ia_chats_ativos
@@ -1974,7 +1866,6 @@ def on_message(c: NewClient, message: MessageEv):
                     except Exception as err:
                         print(f"[IA Auto] Erro ao responder: {err}")
 
-    # Verifica chaves de autorizacao do usuario para os comandos de midia
     chaves_usuario = [sender_number, sender.User]
     if not is_group:
         chaves_usuario.append(chat.User)
@@ -1990,7 +1881,6 @@ def on_message(c: NewClient, message: MessageEv):
                 if db.is_authorized(k):
                     db.consume_credit(k)
 
-    # 4E. Comando .mendingo (ganha 2 creditos uma unica vez por pessoa)
     if texto_lower == ".mendingo":
         if is_from_me:
             c.reply_message("voce e o dono, nao precisa mendigar credito", message, to=chat_clean)
@@ -2001,7 +1891,6 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message("sai dai mendingo, ja pegou seus 2 creditos", message, to=chat_clean)
         return
 
-    # 4F. Comando .saldo / .creditos (mostra os creditos restantes do usuario)
     if texto_lower in [".saldo", ".creditos"]:
         if is_from_me:
             c.reply_message("Voce e o dono, tem creditos ilimitados.", message, to=chat_clean)
@@ -2010,7 +1899,6 @@ def on_message(c: NewClient, message: MessageEv):
         c.reply_message(f"Voce tem {saldo} credito(s) restante(s).", message, to=chat_clean)
         return
 
-    # 5. Comando .audiosticker / .soundsticker / .figsom (1 uso gratis para qualquer pessoa, depois exige autorizacao)
     if any(cmd in texto_lower for cmd in [".audiosticker", ".soundsticker", ".figsom"]):
         usando_trial = False
         credito_reservado = None
@@ -2110,7 +1998,6 @@ def on_message(c: NewClient, message: MessageEv):
                         pass
         return
 
-    # 6. Comando .fig / .sticker / .fign (figurinha estatica ou animada sem audio separado)
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".fig", ".sticker", ".fign"]):
         if not autorizado:
             c.reply_message("faz o pix ta sem creditos", message, to=chat_clean)
@@ -2167,7 +2054,6 @@ def on_message(c: NewClient, message: MessageEv):
                         pass
         return
 
-    # 6B. Comando .roubar / .take [pack | autor] (rouba figurinha respondida mudando EXIF)
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".roubar", ".take"]):
         quoted_msg, _ = obter_mensagem_citada(raw_msg)
         if not quoted_msg or not has_field(quoted_msg, "stickerMessage"):
@@ -2212,7 +2098,6 @@ def on_message(c: NewClient, message: MessageEv):
                     pass
         return
 
-    # 7. Comando .toimg / .parafoto (converte figurinha respondida em imagem ou video)
     if texto_lower in [".toimg", ".parafoto"]:
         if not autorizado:
             bloquear_nao_autorizado()
@@ -2250,7 +2135,6 @@ def on_message(c: NewClient, message: MessageEv):
                         pass
         return
 
-    # 8. Comando .baixar / .download / .dl <link> (baixa video de TikTok, Reels, Shorts, etc.)
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".baixar", ".download", ".dl"]):
         credito_reservado = None
         if not is_from_me:
@@ -2297,7 +2181,6 @@ def on_message(c: NewClient, message: MessageEv):
                         pass
         return
 
-    # 8B. Comando .mp3 / .audio <link ou video> (YouTube, SoundCloud, Spotify ou video respondido)
     if any(texto_lower == cmd or texto_lower.startswith(cmd + " ") for cmd in [".mp3", ".audio"]):
         credito_reservado = None
         if not is_from_me:
@@ -2356,14 +2239,12 @@ def on_message(c: NewClient, message: MessageEv):
                         pass
         return
 
-    # Registra ID leve da mensagem no grupo para o comando .clear
     if is_group:
         with history_lock:
             if chat.User not in group_msg_history:
                 group_msg_history[chat.User] = deque(maxlen=500)
             group_msg_history[chat.User].append((msg_id, JIDToNonAD(sender), sender_number, sender.User))
 
-    # 9. Cache do Anti-Delete e Anti-Edit: ignora grupos se o monitoramento nao estiver ativo
     if not monitorar_conversa:
         return
 
@@ -2380,7 +2261,6 @@ def on_message(c: NewClient, message: MessageEv):
     if texto_mensagem:
         print(f"[Mensagem] De +{sender_number} em {chat_label}: {texto_mensagem[:50]}")
 
-    # Salva copia de midia em temp apenas nas conversas monitoradas
     salved_media = None
     try:
         if has_field(raw_msg, "imageMessage"):
@@ -2413,7 +2293,6 @@ def on_message(c: NewClient, message: MessageEv):
             "time": horario_atual
         }
 
-    # Mantem o cache com no maximo 1000 mensagens
     if len(message_cache) > 1000:
         oldest_key = next(iter(message_cache))
         old_data = message_cache.pop(oldest_key)
