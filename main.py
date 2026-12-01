@@ -131,8 +131,21 @@ def _patched_extract_info(self) -> FFProbeInfo:
     if not streams:
         streams.append(Stream(**{f: ("video" if f == "codec_type" else None) for f in Stream.__dataclass_fields__}))
     fmt_dict = {f: None for f in Format.__dataclass_fields__}
-    fmt_dict["duration"] = dur
-    fmt_dict["filename"] = self.filepath
+    defaults_fmt = {
+        "duration": dur,
+        "filename": self.filepath,
+        "nb_streams": len(streams),
+        "nb_programs": 0,
+        "start_time": 0.0,
+        "size": os.path.getsize(self.filepath) if os.path.exists(self.filepath) else 0,
+        "probe_score": 100,
+        "format_name": "",
+        "format_long_name": "",
+        "tags": {},
+    }
+    for k_fmt, v_fmt in defaults_fmt.items():
+        if k_fmt in fmt_dict:
+            fmt_dict[k_fmt] = v_fmt
     self._info = FFProbeInfo(format=Format(**fmt_dict), streams=streams)
     return self._info
 
@@ -714,10 +727,13 @@ def on_message(c: NewClient, message: MessageEv):
                             c.send_image(dest, media_path)
                         elif media_path.endswith(".mp4"):
                             c.send_video(dest, media_path)
-                        elif media_path.endswith((".ogg", ".mp3")):
+                        elif media_path.endswith(".ogg"):
+                            c.send_audio(dest, media_path, ptt=True)
+                        elif media_path.endswith(".mp3"):
                             c.send_audio(dest, media_path)
                         elif media_path.endswith(".webp"):
                             c.send_sticker(dest, media_path, passthrough=True)
+                        print(f"[Anti-Delete] Midia reenviada: {media_path}")
                 except Exception as err:
                     print(f"[Anti-Delete] Erro ao enviar notificacao: {err}")
             else:
