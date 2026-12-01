@@ -225,6 +225,9 @@ muted_lock = threading.Lock()
 group_msg_history = {}
 history_lock = threading.Lock()
 
+audio_sticker_cache = {}
+audio_sticker_lock = threading.Lock()
+
 GATILHOS = {
 }
 GATILHOS_COOLDOWN_SEG = 30
@@ -752,6 +755,12 @@ def on_message(c: NewClient, message: MessageEv):
 
     texto_mensagem = (extract_text(raw_msg) or "").strip()
     texto_lower = texto_mensagem.lower()
+
+    if has_field(raw_msg, "stickerMessage") and has_field(raw_msg.stickerMessage, "audioMessage"):
+        with audio_sticker_lock:
+            audio_sticker_cache[msg_id] = raw_msg
+            if len(audio_sticker_cache) > 300:
+                audio_sticker_cache.pop(next(iter(audio_sticker_cache)), None)
 
     if bot_pausado and not is_from_me:
         return
@@ -2055,7 +2064,7 @@ def on_message(c: NewClient, message: MessageEv):
             elif usando_trial:
                 db.refund_trial(chaves_usuario)
 
-        quoted_msg, _ = obter_mensagem_citada(raw_msg)
+        quoted_msg, ctx_quoted = obter_mensagem_citada(raw_msg)
         video_target = None
         sticker_audio_target = None
         url_alvo = extrair_url(texto_mensagem)
@@ -2067,7 +2076,10 @@ def on_message(c: NewClient, message: MessageEv):
         elif quoted_msg and has_field(quoted_msg, "stickerMessage"):
             if has_field(quoted_msg.stickerMessage, "audioMessage"):
                 sticker_audio_target = quoted_msg
-            else:
+            elif ctx_quoted and ctx_quoted.stanzaID:
+                with audio_sticker_lock:
+                    sticker_audio_target = audio_sticker_cache.get(ctx_quoted.stanzaID)
+            if not sticker_audio_target:
                 _estornar_audiosticker()
                 c.reply_message("Essa figurinha nao tem som. Para figurinha normal use .sticker", message, to=chat_clean)
                 return
