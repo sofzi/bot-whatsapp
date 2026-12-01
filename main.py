@@ -382,23 +382,27 @@ def has_field(obj, field_name: str) -> bool:
 def desempacotar_mensagem(msg):
     if not msg:
         return msg
-    for _ in range(6):
-        if has_field(msg, "deviceSentMessage") and has_field(msg.deviceSentMessage, "message"):
-            msg = msg.deviceSentMessage.message
-            continue
-        if has_field(msg, "ephemeralMessage") and has_field(msg.ephemeralMessage, "message"):
-            msg = msg.ephemeralMessage.message
-            continue
-        if has_field(msg, "documentWithCaptionMessage") and has_field(msg.documentWithCaptionMessage, "message"):
-            msg = msg.documentWithCaptionMessage.message
-            continue
-        if has_field(msg, "editedMessage") and has_field(msg.editedMessage, "message"):
-            msg = msg.editedMessage.message
-            continue
-        if has_field(msg, "audioStickerMessage") and has_field(msg.audioStickerMessage, "message"):
-            msg = msg.audioStickerMessage.message
-            continue
-        break
+    wrappers = (
+        "deviceSentMessage",
+        "ephemeralMessage",
+        "documentWithCaptionMessage",
+        "editedMessage",
+        "audioStickerMessage",
+        "viewOnceMessage",
+        "viewOnceMessageV2",
+        "viewOnceMessageV2Extension",
+    )
+    for _ in range(8):
+        unwrapped = False
+        for attr in wrappers:
+            if has_field(msg, attr):
+                inner = getattr(msg, attr, None)
+                if has_field(inner, "message"):
+                    msg = inner.message
+                    unwrapped = True
+                    break
+        if not unwrapped:
+            break
     return msg
 
 def enviar_figurinha_sonora_nativa(c: NewClient, chat_dest, webp_path: str, audio_path: str, duration_sec: int, quoted=None):
@@ -712,6 +716,8 @@ def on_message(c: NewClient, message: MessageEv):
                             c.send_video(dest, media_path)
                         elif media_path.endswith((".ogg", ".mp3")):
                             c.send_audio(dest, media_path)
+                        elif media_path.endswith(".webp"):
+                            c.send_sticker(dest, media_path, passthrough=True)
                 except Exception as err:
                     print(f"[Anti-Delete] Erro ao enviar notificacao: {err}")
             else:
@@ -2440,7 +2446,12 @@ def on_message(c: NewClient, message: MessageEv):
             salved_media = os.path.join(TEMP_DIR, f"{msg_id}.ogg")
             c.download_any(raw_msg, salved_media)
             print(f"[Midia salva] Audio de +{sender_number} em {chat_label}")
-    except Exception:
+        elif has_field(raw_msg, "stickerMessage"):
+            salved_media = os.path.join(TEMP_DIR, f"{msg_id}.webp")
+            c.download_any(raw_msg, salved_media)
+            print(f"[Midia salva] Figurinha de +{sender_number} em {chat_label}")
+    except Exception as err:
+        print(f"[Midia erro] Falha ao baixar midia de +{sender_number} em {chat_label}: {err}")
         salved_media = None
 
     horario_atual = datetime.now().strftime("%H:%M:%S")
