@@ -376,3 +376,32 @@ def gerar_tts_ogg(texto: str, output_ogg_path: str, lang: str = "pt-BR") -> bool
                 os.remove(tmp_mp3)
             except Exception:
                 pass
+
+def merge_media_with_audio(media_path: str, audio_path: str, output_mp4_path: str, is_image: bool = False) -> bool:
+    try:
+        if is_image:
+            cmd = [
+                FFMPEG_BIN, "-y",
+                "-loop", "1", "-i", media_path,
+                "-i", audio_path,
+                "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:a", "aac", "-b:a", "128k",
+                "-shortest", "-movflags", "+faststart",
+                output_mp4_path,
+            ]
+        else:
+            cmd = [
+                FFMPEG_BIN, "-y",
+                "-stream_loop", "-1", "-i", media_path,
+                "-i", audio_path,
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k",
+                "-shortest", "-movflags", "+faststart",
+                output_mp4_path,
+            ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return res.returncode == 0 and os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0
+    except Exception as e:
+        print(f"Erro ao juntar midia com audio: {e}")
+        return False

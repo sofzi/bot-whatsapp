@@ -2286,20 +2286,41 @@ def on_message(c: NewClient, message: MessageEv):
                 bloquear_nao_autorizado()
                 return
 
-        quoted_msg, _ = obter_mensagem_citada(raw_msg)
+        quoted_msg, ctx_quoted = obter_mensagem_citada(raw_msg)
         if not quoted_msg or not has_field(quoted_msg, "stickerMessage"):
             if credito_reservado:
                 db.refund_credit(credito_reservado)
             c.reply_message("Responda a uma figurinha com .toimg para converter em imagem ou video.", message, to=chat_clean)
             return
 
+        audio_msg_obj = None
+        if has_field(quoted_msg.stickerMessage, "audioMessage"):
+            audio_msg_obj = quoted_msg.stickerMessage.audioMessage
+        elif ctx_quoted and ctx_quoted.stanzaID:
+            with audio_sticker_lock:
+                cached_as = audio_sticker_cache.get(ctx_quoted.stanzaID)
+            if cached_as and has_field(cached_as, "stickerMessage") and has_field(cached_as.stickerMessage, "audioMessage"):
+                audio_msg_obj = cached_as.stickerMessage.audioMessage
+
         in_webp = os.path.join(TEMP_DIR, f"toimg_in_{msg_id}.webp")
+        in_ogg = os.path.join(TEMP_DIR, f"toimg_aud_{msg_id}.ogg")
         out_png = os.path.join(TEMP_DIR, f"toimg_out_{msg_id}.png")
         out_mp4 = os.path.join(TEMP_DIR, f"toimg_out_{msg_id}.mp4")
+        out_final_mp4 = os.path.join(TEMP_DIR, f"toimg_final_{msg_id}.mp4")
 
         try:
             c.download_any(quoted_msg, in_webp)
             ok, kind = mp.convert_sticker_to_media(in_webp, out_png, out_mp4)
+            if ok and audio_msg_obj:
+                try:
+                    c.download_any(wa_pb.Message(audioMessage=audio_msg_obj), in_ogg)
+                    src_media = out_png if kind == "image" else out_mp4
+                    if os.path.exists(in_ogg) and mp.merge_media_with_audio(src_media, in_ogg, out_final_mp4, is_image=(kind == "image")):
+                        c.send_video(chat_clean, out_final_mp4)
+                        return
+                except Exception as err_aud:
+                    print(f"Erro ao juntar audio no .toimg: {err_aud}")
+
             if ok and kind == "image":
                 c.send_image(chat_clean, out_png)
             elif ok and kind == "video":
@@ -2314,7 +2335,7 @@ def on_message(c: NewClient, message: MessageEv):
                 db.refund_credit(credito_reservado)
             c.reply_message("Erro ao converter a figurinha.", message, to=chat_clean)
         finally:
-            for f in [in_webp, out_png, out_mp4]:
+            for f in [in_webp, in_ogg, out_png, out_mp4, out_final_mp4]:
                 if os.path.exists(f):
                     try:
                         os.remove(f)
