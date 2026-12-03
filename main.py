@@ -61,6 +61,14 @@ else:
 class Logger(object):
     def __init__(self):
         self.terminal = sys.stdout
+        try:
+            if os.path.exists("bot.log") and os.path.getsize("bot.log") > 5 * 1024 * 1024:
+                with open("bot.log", "r", encoding="utf-8", errors="ignore") as f:
+                    ultimas = f.readlines()[-2000:]
+                with open("bot.log", "w", encoding="utf-8") as f:
+                    f.writelines(ultimas)
+        except Exception:
+            pass
         self.log = open("bot.log", "a", encoding="utf-8")
 
     def write(self, message):
@@ -891,7 +899,10 @@ def on_message(c: NewClient, message: MessageEv):
     chaves_remetente = [sender_number, sender.User]
     if not is_group:
         chaves_remetente.append(chat.User)
-    if not is_from_me and texto_lower.startswith(".") and usuario_esta_bloqueado(c, chat, is_group, chaves_remetente):
+    remetente_bloqueado = False
+    if not is_from_me and (texto_lower.startswith(".") or bool(GATILHOS) or (chat.User in ia_chats_ativos)):
+        remetente_bloqueado = usuario_esta_bloqueado(c, chat, is_group, chaves_remetente)
+    if remetente_bloqueado and texto_lower.startswith("."):
         return
 
     if not is_from_me and texto_lower.startswith("."):
@@ -976,8 +987,12 @@ def on_message(c: NewClient, message: MessageEv):
                         c.send_image(dest, cached_media)
                     elif cached_media.endswith(".mp4"):
                         c.send_video(dest, cached_media)
-                    elif cached_media.endswith((".ogg", ".mp3")):
+                    elif cached_media.endswith(".ogg"):
+                        c.send_audio(dest, cached_media, ptt=True)
+                    elif cached_media.endswith(".mp3"):
                         c.send_audio(dest, cached_media)
+                    elif cached_media.endswith(".webp"):
+                        c.send_sticker(dest, cached_media, passthrough=True)
                     return
 
             ext = None
@@ -991,9 +1006,12 @@ def on_message(c: NewClient, message: MessageEv):
             elif has_field(quoted_msg, "audioMessage"):
                 ext = ".ogg"
                 media_obj = quoted_msg.audioMessage
+            elif has_field(quoted_msg, "stickerMessage"):
+                ext = ".webp"
+                media_obj = quoted_msg.stickerMessage
 
             if not ext or not media_obj:
-                c.reply_message("A mensagem respondida nao contem foto, video ou audio.", message, to=chat_clean)
+                c.reply_message("A mensagem respondida nao contem foto, video, audio ou figurinha.", message, to=chat_clean)
                 return
 
             has_url = bool(getattr(media_obj, "URL", "") or getattr(media_obj, "directPath", ""))
@@ -1011,7 +1029,9 @@ def on_message(c: NewClient, message: MessageEv):
                     elif ext == ".mp4":
                         c.send_video(dest, temp_ver)
                     elif ext == ".ogg":
-                        c.send_audio(dest, temp_ver)
+                        c.send_audio(dest, temp_ver, ptt=True)
+                    elif ext == ".webp":
+                        c.send_sticker(dest, temp_ver, passthrough=True)
             except Exception as e:
                 print(f"Erro no comando .ver: {e}")
                 c.reply_message("Nao foi possivel baixar a midia marcada.", message, to=chat_clean)
@@ -1817,7 +1837,7 @@ def on_message(c: NewClient, message: MessageEv):
         c.reply_message(f"Pong! {ping_ms}ms", message, to=chat_clean)
         return
 
-    if not is_from_me and not texto_lower.startswith(".") and texto_lower:
+    if not is_from_me and not remetente_bloqueado and not texto_lower.startswith(".") and texto_lower:
         agora_gatilho = time.time()
         for palavra_g, resposta_g in GATILHOS.items():
             if re.search(rf"\b{re.escape(palavra_g.lower())}\b", texto_lower):
@@ -2003,7 +2023,7 @@ def on_message(c: NewClient, message: MessageEv):
                     pass
         return
 
-    if not is_from_me and not texto_lower.startswith(".") and texto_mensagem:
+    if not is_from_me and not remetente_bloqueado and not texto_lower.startswith(".") and texto_mensagem:
         with ia_lock:
             ia_ativo = chat.User in ia_chats_ativos
             cfg_ia = ia_chats_ativos.get(chat.User, {})
