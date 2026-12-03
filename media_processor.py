@@ -258,7 +258,7 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
             "nocheckcertificate": True,
             "socket_timeout": 20,
             "max_filesize": max_filesize_mb * 1024 * 1024,
-            "match_filter": yt_dlp.utils.match_filter_func(f"duration <= {max_duration_sec}"),
+            "match_filter": yt_dlp.utils.match_filter_func(f"duration <=? {max_duration_sec}"),
             "ffmpeg_location": FFMPEG_BIN,
             "merge_output_format": "mp4",
         }
@@ -326,7 +326,7 @@ def download_social_audio(url: str, output_mp3_path: str, max_filesize_mb: int =
             "nocheckcertificate": True,
             "socket_timeout": 20,
             "max_filesize": max_filesize_mb * 1024 * 1024,
-            "match_filter": yt_dlp.utils.match_filter_func(f"duration <= {max_duration_sec}"),
+            "match_filter": yt_dlp.utils.match_filter_func(f"duration <=? {max_duration_sec}"),
             "ffmpeg_location": FFMPEG_BIN,
             "postprocessors": [{
                 "key": "FFmpegExtractAudio",
