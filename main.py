@@ -436,7 +436,13 @@ def enviar_figurinha_sonora_nativa(c: NewClient, chat_dest, webp_path: str, audi
         packname="bot",
         passthrough=True,
     )
-    sticker_wrapper.stickerMessage.isAnimated = True
+    is_anim = True
+    try:
+        with Image.open(webp_path) as im_w:
+            is_anim = bool(getattr(im_w, "is_animated", False) and getattr(im_w, "n_frames", 1) > 1)
+    except Exception:
+        pass
+    sticker_wrapper.stickerMessage.isAnimated = is_anim
     sticker_wrapper.stickerMessage.width = 512
     sticker_wrapper.stickerMessage.height = 512
 
@@ -2139,11 +2145,18 @@ def on_message(c: NewClient, message: MessageEv):
 
         try:
             if sticker_audio_target:
+                raw_audio = os.path.join(TEMP_DIR, f"raw_aud_{msg_id}.bin")
                 c.download_any(sticker_audio_target, output_webp)
                 audio_wrapper = wa_pb.Message(audioMessage=sticker_audio_target.stickerMessage.audioMessage)
-                c.download_any(audio_wrapper, output_audio)
+                c.download_any(audio_wrapper, raw_audio)
                 audio_dur = max(1, int(getattr(sticker_audio_target.stickerMessage.audioMessage, "seconds", 5) or 5))
-                if os.path.exists(output_webp) and os.path.exists(output_audio):
+                if os.path.exists(raw_audio) and os.path.getsize(raw_audio) > 0:
+                    ok_conv, dur_conv = mp.extract_audio(raw_audio, output_audio, max_duration=15)
+                    if ok_conv:
+                        audio_dur = dur_conv
+                    else:
+                        shutil.copyfile(raw_audio, output_audio)
+                if os.path.exists(output_webp) and os.path.exists(output_audio) and os.path.getsize(output_audio) > 0:
                     enviar_figurinha_sonora_nativa(c, chat_clean, output_webp, output_audio, audio_dur, quoted=message)
                 else:
                     _estornar_audiosticker()
