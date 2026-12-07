@@ -199,7 +199,7 @@ def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, ma
             if total_bytes and total_bytes > limite_bytes:
                 return "insuportado"
 
-            ydl.download([alvo])
+            ydl.process_ie_result(info, download=True)
             return "ok"
     except Exception as e:
         msg = str(e).lower()
@@ -249,14 +249,17 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
                 "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a][ext=m4a]/"
                 "best[height<=720][vcodec^=avc1][ext=mp4]/"
                 "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
-                "bestvideo[height<=720]+bestaudio/bestvideo*+bestaudio/best"
+                "bestvideo[height<=720]+bestaudio/bv*+ba/b/best"
             ),
             "outtmpl": output_mp4_path,
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
             "nocheckcertificate": True,
-            "socket_timeout": 20,
+            "source_address": "0.0.0.0",
+            "retries": 3,
+            "fragment_retries": 3,
+            "socket_timeout": 30,
             "max_filesize": max_filesize_mb * 1024 * 1024,
             "match_filter": yt_dlp.utils.match_filter_func(f"duration <=? {max_duration_sec}"),
             "ffmpeg_location": FFMPEG_BIN,
@@ -324,7 +327,10 @@ def download_social_audio(url: str, output_mp3_path: str, max_filesize_mb: int =
             "quiet": True,
             "no_warnings": True,
             "nocheckcertificate": True,
-            "socket_timeout": 20,
+            "source_address": "0.0.0.0",
+            "retries": 3,
+            "fragment_retries": 3,
+            "socket_timeout": 30,
             "max_filesize": max_filesize_mb * 1024 * 1024,
             "match_filter": yt_dlp.utils.match_filter_func(f"duration <=? {max_duration_sec}"),
             "ffmpeg_location": FFMPEG_BIN,
