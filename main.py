@@ -1150,13 +1150,18 @@ def on_message(c: NewClient, message: MessageEv):
                         idx_g = int(alvo_g_arg) - 1
                         if 0 <= idx_g < len(tagall_grupos_cache):
                             g_jid, nome_dest, g_info = tagall_grupos_cache[idx_g]
-                            g_info = c.get_group_info(g_jid)
                     else:
-                        for g_jid, nome_g, _ in tagall_grupos_cache:
+                        for g_jid, nome_g, g_cached in tagall_grupos_cache:
                             if alvo_g_arg.lower() in nome_g.lower():
                                 nome_dest = nome_g
-                                g_info = c.get_group_info(g_jid)
+                                g_info = g_cached
                                 break
+
+                    if g_info and not getattr(g_info, "Participants", None):
+                        try:
+                            g_info = c.get_group_info(g_info.JID)
+                        except Exception:
+                            pass
 
                     if not g_info:
                         c.reply_message("Grupo nao encontrado. Envie '.tagall grupos' para ver a lista.", message, to=chat_clean)
@@ -1171,6 +1176,7 @@ def on_message(c: NewClient, message: MessageEv):
                 mencoes = [f"{p.JID.User}@{p.JID.Server}" for p in g_info.Participants if p.JID.User]
                 quoted_msg, _ = obter_mensagem_citada(raw_msg)
                 img_tagall = raw_msg if has_field(raw_msg, "imageMessage") else (quoted_msg if quoted_msg and has_field(quoted_msg, "imageMessage") else None)
+                vid_tagall = raw_msg if has_field(raw_msg, "videoMessage") else (quoted_msg if quoted_msg and has_field(quoted_msg, "videoMessage") else None)
                 stk_tagall = quoted_msg if quoted_msg and has_field(quoted_msg, "stickerMessage") else None
 
                 if img_tagall:
@@ -1183,6 +1189,16 @@ def on_message(c: NewClient, message: MessageEv):
                     finally:
                         if os.path.exists(tmp_tag_img):
                             os.remove(tmp_tag_img)
+                elif vid_tagall:
+                    tmp_tag_vid = os.path.join(TEMP_DIR, f"tagall_{msg_id}.mp4")
+                    try:
+                        c.download_any(vid_tagall, tmp_tag_vid)
+                        msg_envio = c.build_video_message(tmp_tag_vid, caption=aviso or None)
+                        msg_envio.videoMessage.contextInfo.mentionedJID.extend(mencoes)
+                        c.send_message(dest_tagall, msg_envio)
+                    finally:
+                        if os.path.exists(tmp_tag_vid):
+                            os.remove(tmp_tag_vid)
                 elif stk_tagall:
                     tmp_tag_stk = os.path.join(TEMP_DIR, f"tagall_{msg_id}.webp")
                     try:
