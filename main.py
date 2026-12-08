@@ -249,6 +249,8 @@ history_lock = threading.Lock()
 audio_sticker_cache = {}
 audio_sticker_lock = threading.Lock()
 
+tagall_grupos_cache = []
+
 GATILHOS = {
 }
 GATILHOS_COOLDOWN_SEG = 30
@@ -1112,25 +1114,102 @@ def on_message(c: NewClient, message: MessageEv):
             return
 
         if texto_lower == ".todos" or texto_lower.startswith(".todos ") or texto_lower == ".tagall" or texto_lower.startswith(".tagall "):
-            if not is_group:
-                c.reply_message("Este comando so funciona dentro de grupos.", message, to=chat_clean)
-                return
             partes = texto_mensagem.split(" ", 1)
-            aviso = partes[1].strip() if len(partes) > 1 and partes[1].strip() else "Atencao!"
+            resto = partes[1].strip() if len(partes) > 1 else ""
+
             try:
-                g_info = c.get_group_info(chat)
+                if not is_group:
+                    if not resto or resto.lower() in ["grupos", "groups", "list", "lista"]:
+                        grupos = c.get_joined_groups() or []
+                        tagall_grupos_cache.clear()
+                        for g in grupos:
+                            nome_g = getattr(getattr(g, "GroupName", None), "Name", "") or g.JID.User
+                            tagall_grupos_cache.append((g.JID, nome_g, g))
+                        if not tagall_grupos_cache:
+                            c.reply_message("Nenhum grupo encontrado.", message, to=chat_clean)
+                            return
+                        linhas_g = ["Grupos disponiveis:"]
+                        for idx, (_, nome_g, _) in enumerate(tagall_grupos_cache, 1):
+                            linhas_g.append(f"{idx}. {nome_g}")
+                        linhas_g.append("\nUse: .tagall <numero> <mensagem> (ou envie/responda uma foto ou figurinha)")
+                        c.reply_message("\n".join(linhas_g), message, to=chat_clean)
+                        return
+
+                    if not tagall_grupos_cache:
+                        for g in (c.get_joined_groups() or []):
+                            nome_g = getattr(getattr(g, "GroupName", None), "Name", "") or g.JID.User
+                            tagall_grupos_cache.append((g.JID, nome_g, g))
+
+                    sub_partes = resto.split(" ", 1)
+                    alvo_g_arg = sub_partes[0].strip()
+                    aviso = sub_partes[1].strip() if len(sub_partes) > 1 and sub_partes[1].strip() else ""
+
+                    g_info = None
+                    nome_dest = ""
+                    if alvo_g_arg.isdigit():
+                        idx_g = int(alvo_g_arg) - 1
+                        if 0 <= idx_g < len(tagall_grupos_cache):
+                            g_jid, nome_dest, g_info = tagall_grupos_cache[idx_g]
+                            g_info = c.get_group_info(g_jid)
+                    else:
+                        for g_jid, nome_g, _ in tagall_grupos_cache:
+                            if alvo_g_arg.lower() in nome_g.lower():
+                                nome_dest = nome_g
+                                g_info = c.get_group_info(g_jid)
+                                break
+
+                    if not g_info:
+                        c.reply_message("Grupo nao encontrado. Envie '.tagall grupos' para ver a lista.", message, to=chat_clean)
+                        return
+                    dest_tagall = JIDToNonAD(g_info.JID)
+                else:
+                    g_info = c.get_group_info(chat)
+                    dest_tagall = chat_clean
+                    nome_dest = getattr(getattr(g_info, "GroupName", None), "Name", "") or chat.User
+                    aviso = resto
+
                 mencoes = [f"{p.JID.User}@{p.JID.Server}" for p in g_info.Participants if p.JID.User]
-                msg_mencao = wa_pb.Message(
-                    extendedTextMessage=wa_pb.ExtendedTextMessage(
-                        text=aviso,
-                        contextInfo=wa_pb.ContextInfo(mentionedJID=mencoes),
+                quoted_msg, _ = obter_mensagem_citada(raw_msg)
+                img_tagall = raw_msg if has_field(raw_msg, "imageMessage") else (quoted_msg if quoted_msg and has_field(quoted_msg, "imageMessage") else None)
+                stk_tagall = quoted_msg if quoted_msg and has_field(quoted_msg, "stickerMessage") else None
+
+                if img_tagall:
+                    tmp_tag_img = os.path.join(TEMP_DIR, f"tagall_{msg_id}.jpg")
+                    try:
+                        c.download_any(img_tagall, tmp_tag_img)
+                        msg_envio = c.build_image_message(tmp_tag_img, caption=aviso or None)
+                        msg_envio.imageMessage.contextInfo.mentionedJID.extend(mencoes)
+                        c.send_message(dest_tagall, msg_envio)
+                    finally:
+                        if os.path.exists(tmp_tag_img):
+                            os.remove(tmp_tag_img)
+                elif stk_tagall:
+                    tmp_tag_stk = os.path.join(TEMP_DIR, f"tagall_{msg_id}.webp")
+                    try:
+                        c.download_any(stk_tagall, tmp_tag_stk)
+                        nome_meta = f"+{owner_number}" if owner_number else "sticker"
+                        msg_envio = c.build_sticker_message(tmp_tag_stk, name=nome_meta, packname="bot", passthrough=True)
+                        msg_envio.stickerMessage.contextInfo.mentionedJID.extend(mencoes)
+                        c.send_message(dest_tagall, msg_envio)
+                    finally:
+                        if os.path.exists(tmp_tag_stk):
+                            os.remove(tmp_tag_stk)
+                else:
+                    msg_mencao = wa_pb.Message(
+                        extendedTextMessage=wa_pb.ExtendedTextMessage(
+                            text=aviso or "Atencao!",
+                            contextInfo=wa_pb.ContextInfo(mentionedJID=mencoes),
+                        )
                     )
-                )
-                c.send_message(chat_clean, msg_mencao)
-                try:
-                    c.revoke_message(chat, JIDToNonAD(sender), msg_id)
-                except Exception:
-                    pass
+                    c.send_message(dest_tagall, msg_mencao)
+
+                if is_group:
+                    try:
+                        c.revoke_message(chat, JIDToNonAD(sender), msg_id)
+                    except Exception:
+                        pass
+                else:
+                    c.reply_message(f"Enviado para {nome_dest} marcando {len(mencoes)} membro(s).", message, to=chat_clean)
             except Exception as err:
                 print(f"Erro no comando .todos: {err}")
                 c.reply_message("Nao foi possivel marcar os membros do grupo.", message, to=chat_clean)
@@ -1817,7 +1896,7 @@ def on_message(c: NewClient, message: MessageEv):
                 "- .sudo [numero] : da permissao de usar comandos de adm de grupo",
                 "- .unsudo / .nosudo [numero] : remove superpoderes do usuario",
                 "- .logs : envia as ultimas 20 linhas do bot.log no seu privado",
-                "- .tagall / .todos <msg> : marca todos no grupo silenciosamente",
+                "- .tagall / .todos <msg> : marca todos no grupo (suporta foto, figurinha e envio pelo privado)",
                 "- .iastart [instrucao] : ativa resposta automatica da IA neste chat",
                 "- .iastop : desativa resposta automatica da IA neste chat",
                 "- .iapersonalidade <texto|reset> : define o jeito da IA responder",

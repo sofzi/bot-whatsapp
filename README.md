@@ -45,7 +45,7 @@ Bot de WhatsApp em Python para criacao de figurinhas com som, download de videos
 - `.sudo [numero]`: concede permissao a um usuario para usar comandos de `.add` e `.ban` no grupo (exclusivo do dono).
 - `.unsudo` / `.nosudo` / `.removersudo [numero]`: remove os superpoderes de `.sudo` do usuario (exclusivo do dono).
 - `.logs`: envia as ultimas 20 linhas do `bot.log` no privado do dono.
-- `.tagall` / `.todos <mensagem>`: envia uma mensagem em grupo marcando todos os participantes silenciosamente.
+- `.tagall` / `.todos <mensagem>`: envia texto, foto ou figurinha marcando todos os participantes silenciosamente (funciona no grupo ou pelo privado com `.tagall grupos` e `.tagall <numero> <msg>`).
 - `.iastart [instrucao]`: ativa a resposta automatica da IA (Gemini) no chat ou grupo atual (exclusivo do dono).
 - `.iastop`: desativa a resposta automatica da IA no chat ou grupo atual (exclusivo do dono).
 - `.iapersonalidade <texto|reset>`: define ou reseta o jeito padrao da IA responder (exclusivo do dono).
