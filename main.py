@@ -1127,6 +1127,10 @@ def on_message(c: NewClient, message: MessageEv):
                     )
                 )
                 c.send_message(chat_clean, msg_mencao)
+                try:
+                    c.revoke_message(chat, JIDToNonAD(sender), msg_id)
+                except Exception:
+                    pass
             except Exception as err:
                 print(f"Erro no comando .todos: {err}")
                 c.reply_message("Nao foi possivel marcar os membros do grupo.", message, to=chat_clean)
