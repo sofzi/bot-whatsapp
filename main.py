@@ -310,7 +310,12 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
             "temperature": 0.7,
         },
     }
-    modelos = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    tem_midia = any(
+        isinstance(c_item, dict) and any("inline_data" in p for p in c_item.get("parts", []))
+        for c_item in contents
+    )
+    req_timeout = 25 if tem_midia else 12
+    modelos = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
     ultimo_codigo = 0
     for modelo in modelos:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={api_key}"
@@ -321,7 +326,7 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             candidates = data.get("candidates") or []
             if not candidates:
@@ -2017,8 +2022,14 @@ def on_message(c: NewClient, message: MessageEv):
                 ia_user_cooldown[chave_cd_ia] = agora_ia
 
         pergunta = texto_mensagem[3:].strip() if len(texto_mensagem) > 3 else ""
-        quoted_msg, _ = obter_mensagem_citada(raw_msg)
+        quoted_msg, ctx_ia = obter_mensagem_citada(raw_msg)
         texto_citado = (extract_text(quoted_msg) or "").strip() if quoted_msg else ""
+
+        cached_ia_media = None
+        if ctx_ia and ctx_ia.stanzaID and ctx_ia.stanzaID in message_cache:
+            cm = message_cache[ctx_ia.stanzaID].get("media_path")
+            if cm and os.path.exists(cm):
+                cached_ia_media = cm
 
         img_target = None
         aud_target = None
@@ -2031,7 +2042,10 @@ def on_message(c: NewClient, message: MessageEv):
         elif quoted_msg and has_field(quoted_msg, "audioMessage"):
             aud_target = quoted_msg
 
-        if not pergunta and not texto_citado and not img_target and not aud_target:
+        tem_img = bool(img_target or (cached_ia_media and cached_ia_media.endswith((".jpg", ".png"))))
+        tem_aud = bool(aud_target or (cached_ia_media and cached_ia_media.endswith((".ogg", ".mp3"))))
+
+        if not pergunta and not texto_citado and not tem_img and not tem_aud:
             c.reply_message("Uso: .ia <sua pergunta> (ou responda a uma mensagem/foto/audio com .ia)", message, to=chat_clean)
             return
 
@@ -2041,7 +2055,7 @@ def on_message(c: NewClient, message: MessageEv):
             prompt_final = f"Analise ou responda a esta mensagem: {texto_citado[:600]}"
         elif pergunta:
             prompt_final = pergunta[:600]
-        elif aud_target:
+        elif tem_aud:
             prompt_final = "Transcreva e resuma este audio de forma clara em portugues."
         else:
             prompt_final = "Descreva ou analise esta imagem."
@@ -2051,24 +2065,47 @@ def on_message(c: NewClient, message: MessageEv):
         aud_ia_path = os.path.join(TEMP_DIR, f"ia_aud_{msg_id}.ogg")
         try:
             max_ia_bytes = 15 * 1024 * 1024
-            if img_target:
-                c.download_any(img_target, img_ia_path)
-                if os.path.exists(img_ia_path):
-                    if os.path.getsize(img_ia_path) > max_ia_bytes:
-                        c.reply_message("Arquivo muito grande para a IA (maximo 15MB).", message, to=chat_clean)
-                        return
-                    with open(img_ia_path, "rb") as f_img:
-                        img_b64 = base64.b64encode(f_img.read()).decode("ascii")
-                    parts_ia.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
-            elif aud_target:
-                c.download_any(aud_target, aud_ia_path)
-                if os.path.exists(aud_ia_path):
-                    if os.path.getsize(aud_ia_path) > max_ia_bytes:
-                        c.reply_message("Audio muito grande para a IA (maximo 15MB).", message, to=chat_clean)
-                        return
-                    with open(aud_ia_path, "rb") as f_aud:
-                        aud_b64 = base64.b64encode(f_aud.read()).decode("ascii")
-                    parts_ia.append({"inline_data": {"mime_type": "audio/ogg", "data": aud_b64}})
+            if tem_img:
+                caminho_img = None
+                if cached_ia_media and cached_ia_media.endswith((".jpg", ".png")):
+                    caminho_img = cached_ia_media
+                elif img_target:
+                    try:
+                        c.download_any(img_target, img_ia_path)
+                    except Exception as err_dl:
+                        print(f"[IA] Erro ao baixar imagem: {err_dl}")
+                    if os.path.exists(img_ia_path):
+                        caminho_img = img_ia_path
+                if not caminho_img:
+                    c.reply_message("Nao consegui baixar a imagem para enviar a IA.", message, to=chat_clean)
+                    return
+                if os.path.getsize(caminho_img) > max_ia_bytes:
+                    c.reply_message("Arquivo muito grande para a IA (maximo 15MB).", message, to=chat_clean)
+                    return
+                with open(caminho_img, "rb") as f_img:
+                    img_b64 = base64.b64encode(f_img.read()).decode("ascii")
+                parts_ia.append({"inline_data": {"mime_type": "image/jpeg", "data": img_b64}})
+            elif tem_aud:
+                caminho_aud = None
+                if cached_ia_media and cached_ia_media.endswith((".ogg", ".mp3")):
+                    caminho_aud = cached_ia_media
+                elif aud_target:
+                    try:
+                        c.download_any(aud_target, aud_ia_path)
+                    except Exception as err_dl:
+                        print(f"[IA] Erro ao baixar audio: {err_dl}")
+                    if os.path.exists(aud_ia_path):
+                        caminho_aud = aud_ia_path
+                if not caminho_aud:
+                    c.reply_message("Nao consegui baixar o audio para enviar a IA.", message, to=chat_clean)
+                    return
+                if os.path.getsize(caminho_aud) > max_ia_bytes:
+                    c.reply_message("Audio muito grande para a IA (maximo 15MB).", message, to=chat_clean)
+                    return
+                mime_aud = "audio/mp3" if caminho_aud.endswith(".mp3") else "audio/ogg"
+                with open(caminho_aud, "rb") as f_aud:
+                    aud_b64 = base64.b64encode(f_aud.read()).decode("ascii")
+                parts_ia.append({"inline_data": {"mime_type": mime_aud, "data": aud_b64}})
 
             _, resp_ia = chamar_gemini(
                 [{"role": "user", "parts": parts_ia}],
