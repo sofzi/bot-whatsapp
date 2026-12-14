@@ -304,3 +304,13 @@ def try_claim_bonus(user_ids: list, credits: int = 2) -> bool:
         db["authorized_users"] = users
         _save_db_unlocked(db)
         return True
+
+def get_tts_voice() -> str:
+    db = load_db()
+    return (db.get("tts_voice") or "francisca").strip().lower()
+
+def set_tts_voice(voice: str):
+    with _db_lock:
+        db = _load_db_unlocked()
+        db["tts_voice"] = (voice or "francisca").strip().lower()
+        _save_db_unlocked(db)

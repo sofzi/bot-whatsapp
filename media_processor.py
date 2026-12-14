@@ -348,18 +348,59 @@ def download_social_audio(url: str, output_mp3_path: str, max_filesize_mb: int =
         print(f"Erro ao baixar audio da URL: {e}")
         return False, "erro"
 
-def gerar_tts_ogg(texto: str, output_ogg_path: str, lang: str = "pt-BR") -> bool:
+TTS_VOICES = {
+    "francisca": "pt-BR-FranciscaNeural",
+    "antonio": "pt-BR-AntonioNeural",
+    "thalita": "pt-BR-ThalitaMultilingualNeural",
+    "duarte": "pt-PT-DuarteNeural",
+    "raquel": "pt-PT-RaquelNeural",
+}
+
+def _gerar_edge_tts_mp3(texto: str, voice_id: str, out_mp3: str) -> bool:
+    try:
+        import asyncio
+        import edge_tts
+
+        async def _run():
+            comm = edge_tts.Communicate(texto, voice_id)
+            await comm.save(out_mp3)
+
+        try:
+            asyncio.get_running_loop()
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
+                ex.submit(lambda: asyncio.run(_run())).result(timeout=20)
+        except RuntimeError:
+            asyncio.run(_run())
+        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 0
+    except Exception as e:
+        print(f"Erro no edge-tts ({voice_id}): {e}")
+        return False
+
+def gerar_tts_ogg(texto: str, output_ogg_path: str, voice: str = "francisca", lang: str = "pt-BR") -> bool:
     tmp_mp3 = output_ogg_path + ".mp3"
     try:
-        q = urllib.parse.quote((texto or "")[:200])
-        url = f"https://translate.google.com/translate_tts?ie=UTF-8&q={q}&tl={lang}&client=tw-ob"
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            mp3_bytes = resp.read()
-        if not mp3_bytes:
+        texto_limpo = (texto or "").strip()[:400]
+        if not texto_limpo:
             return False
-        with open(tmp_mp3, "wb") as f:
-            f.write(mp3_bytes)
+
+        gerado = False
+        voz_key = (voice or "francisca").strip()
+        if voz_key.lower() != "google":
+            voice_id = TTS_VOICES.get(voz_key.lower(), voz_key if "-" in voz_key else "pt-BR-FranciscaNeural")
+            gerado = _gerar_edge_tts_mp3(texto_limpo, voice_id, tmp_mp3)
+
+        if not gerado:
+            q = urllib.parse.quote(texto_limpo[:200])
+            url = f"https://translate.google.com/translate_tts?ie=UTF-8&q={q}&tl={lang}&client=tw-ob"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                mp3_bytes = resp.read()
+            if not mp3_bytes:
+                return False
+            with open(tmp_mp3, "wb") as f:
+                f.write(mp3_bytes)
+
         cmd = [
             FFMPEG_BIN,
             "-y",

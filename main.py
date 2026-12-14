@@ -887,6 +887,7 @@ def on_message(c: NewClient, message: MessageEv):
         ".iaoff",
         ".ialista",
         ".iastatus",
+        ".ttsvoz",
         ".pausar",
         ".pause",
         ".despausar",
@@ -1304,6 +1305,25 @@ def on_message(c: NewClient, message: MessageEv):
                     ia_grupos_liberados.discard(chat.User)
                 db.set_ia_allowed_group(chat.User, False)
                 c.reply_message("Comando .ia bloqueado neste grupo (apenas o dono pode usar).", message, to=chat_clean)
+            return
+
+        if texto_lower == ".ttsvoz" or texto_lower.startswith(".ttsvoz "):
+            vozes_disp = sorted(list(mp.TTS_VOICES.keys())) + ["google"]
+            arg_voz = texto_lower.split(" ", 1)[1].strip() if " " in texto_lower else ""
+            if not arg_voz:
+                atual_voz = db.get_tts_voice()
+                c.reply_message(
+                    f"Voz atual do .tts: {atual_voz}\n"
+                    f"Vozes disponiveis: {', '.join(vozes_disp)}\n"
+                    "Uso: .ttsvoz <nome> (ou .tts <voz> <texto>)",
+                    message,
+                    to=chat_clean,
+                )
+            elif arg_voz in vozes_disp or "-" in arg_voz:
+                db.set_tts_voice(arg_voz)
+                c.reply_message(f"Voz padrao do .tts alterada para: {arg_voz}", message, to=chat_clean)
+            else:
+                c.reply_message(f"Voz invalida. Escolha entre: {', '.join(vozes_disp)}", message, to=chat_clean)
             return
 
         if texto_lower in [".ialista", ".iastatus"]:
@@ -1884,7 +1904,7 @@ def on_message(c: NewClient, message: MessageEv):
             "- .audio / .mp3 <link ou video> : baixa audio MP3 (YouTube, SoundCloud, Spotify)",
             "- .remind / .lembrete <tempo> <msg> : agenda um lembrete (ex: 30m, 2h, 10s)",
             "- .ia <pergunta> : pergunta algo para a IA (Gemini, aceita foto e audio)",
-            "- .tts <texto> : transforma texto em audio de voz no chat",
+            "- .tts [voz] <texto> : transforma texto em audio de voz (vozes: francisca, antonio, thalita, duarte, raquel, google)",
             "- .saldo / .creditos : mostra quantos creditos voce tem",
             "- .bonus : ganha 2 creditos gratis (1 vez por pessoa)",
             "- .ping : mostra o tempo de resposta em ms",
@@ -2139,21 +2159,29 @@ def on_message(c: NewClient, message: MessageEv):
                 tts_user_cooldown[chave_cd_tts] = agora_tts
 
         texto_tts = texto_mensagem[4:].strip() if len(texto_mensagem) > 4 else ""
-        if not texto_tts:
-            quoted_msg, _ = obter_mensagem_citada(raw_msg)
-            if quoted_msg:
-                texto_tts = (extract_text(quoted_msg) or "").strip()
+        voz_tts = db.get_tts_voice()
+        vozes_validas = set(mp.TTS_VOICES.keys()) | {"google"}
+        quoted_msg, _ = obter_mensagem_citada(raw_msg)
+        if texto_tts:
+            partes_tts = texto_tts.split(None, 1)
+            cand_voz = partes_tts[0].lower()
+            if cand_voz in vozes_validas and (len(partes_tts) > 1 or quoted_msg):
+                voz_tts = cand_voz
+                texto_tts = partes_tts[1].strip() if len(partes_tts) > 1 else ""
+
+        if not texto_tts and quoted_msg:
+            texto_tts = (extract_text(quoted_msg) or "").strip()
 
         if not texto_tts:
-            c.reply_message("Uso: .tts <texto> (ou responda a uma mensagem com .tts)", message, to=chat_clean)
+            c.reply_message("Uso: .tts [voz] <texto> (ou responda a uma mensagem com .tts)\nVozes: francisca, antonio, thalita, duarte, raquel, google", message, to=chat_clean)
             return
 
-        print(f"[TTS] Comando recebido de +{sender_number} (me={is_from_me}, group={is_group}): {texto_tts[:60]}")
+        print(f"[TTS] Comando recebido de +{sender_number} (voz={voz_tts}): {texto_tts[:60]}")
         out_tts = os.path.join(TEMP_DIR, f"tts_{msg_id}.ogg")
         dest_tts = owner_jid if (is_from_me and not is_group and chat.Server == "lid" and chat.User == sender.User and owner_jid) else chat_clean
         quoted_tts = None if dest_tts != chat_clean else message
         try:
-            ok_tts = mp.gerar_tts_ogg(texto_tts[:200], out_tts)
+            ok_tts = mp.gerar_tts_ogg(texto_tts[:400], out_tts, voice=voz_tts)
             print(f"[TTS] gerar_tts_ogg={ok_tts}, existe={os.path.exists(out_tts)}")
             if ok_tts:
                 msg_aud = c.build_audio_message(out_tts, ptt=True, quoted=quoted_tts)
