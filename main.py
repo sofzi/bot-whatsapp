@@ -2148,10 +2148,18 @@ def on_message(c: NewClient, message: MessageEv):
             c.reply_message("Uso: .tts <texto> (ou responda a uma mensagem com .tts)", message, to=chat_clean)
             return
 
+        print(f"[TTS] Comando recebido de +{sender_number} (me={is_from_me}, group={is_group}): {texto_tts[:60]}")
         out_tts = os.path.join(TEMP_DIR, f"tts_{msg_id}.ogg")
+        dest_tts = owner_jid if (is_from_me and not is_group and chat.Server == "lid" and chat.User == sender.User and owner_jid) else chat_clean
+        quoted_tts = None if dest_tts != chat_clean else message
         try:
-            if mp.gerar_tts_ogg(texto_tts[:200], out_tts):
-                c.send_audio(chat_clean, out_tts, ptt=True, quoted=message)
+            ok_tts = mp.gerar_tts_ogg(texto_tts[:200], out_tts)
+            print(f"[TTS] gerar_tts_ogg={ok_tts}, existe={os.path.exists(out_tts)}")
+            if ok_tts:
+                msg_aud = c.build_audio_message(out_tts, ptt=True, quoted=quoted_tts)
+                msg_aud.audioMessage.mimetype = "audio/ogg; codecs=opus"
+                resp_tts = c.send_message(dest_tts, msg_aud)
+                print(f"[TTS] Audio enviado para {dest_tts.User}@{dest_tts.Server} | resp={resp_tts}")
             else:
                 c.reply_message("Nao foi possivel gerar o audio de voz.", message, to=chat_clean)
         except Exception as e:
