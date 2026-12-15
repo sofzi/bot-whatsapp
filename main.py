@@ -271,6 +271,9 @@ ia_auto_cooldown = {}
 ia_lock = threading.Lock()
 tts_user_cooldown = {}
 tts_lock = threading.Lock()
+dev_lock = threading.Lock()
+dev_running = False
+dev_conv_id = None
 IA_SYSTEM_BASE = (
     "Voce e um assistente no WhatsApp. Responda de forma clara, natural e concisa em portugues. "
     "Voce NAO tem acesso a comandos do bot, nao pode alterar grupos nem enviar mensagens no privado de ninguem; "
@@ -921,6 +924,8 @@ def on_message(c: NewClient, message: MessageEv):
         ".ialista",
         ".iastatus",
         ".ttsvoz",
+        ".dev",
+        ".agy",
         ".pausar",
         ".pause",
         ".despausar",
@@ -1387,6 +1392,77 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message(f"Voz padrao do .tts alterada para: {arg_voz}", message, to=chat_clean)
             else:
                 c.reply_message(f"Voz invalida. Escolha entre: {', '.join(vozes_disp)}", message, to=chat_clean)
+            return
+
+        if texto_lower in [".dev", ".agy"] or texto_lower.startswith((".dev ", ".agy ")):
+            global dev_running, dev_conv_id
+            partes_dev = texto_mensagem.split(" ", 1)
+            pedido_dev = partes_dev[1].strip() if len(partes_dev) > 1 else ""
+            if not pedido_dev:
+                c.reply_message("Uso: .dev <instrucao> (ou .dev reset para nova sessao)", message, to=chat_clean)
+                return
+            if pedido_dev.lower() == "reset":
+                with dev_lock:
+                    dev_conv_id = None
+                c.reply_message("Sessao do Antigravity (.dev) resetada.", message, to=chat_clean)
+                return
+            with dev_lock:
+                if dev_running:
+                    c.reply_message("Ja existe uma tarefa .dev em andamento. Aguarde terminar.", message, to=chat_clean)
+                    return
+                dev_running = True
+
+            dest_dev = owner_jid if (is_from_me and not is_group and chat.Server == "lid" and chat.User == sender.User and owner_jid) else chat_clean
+            quoted_dev = None if dest_dev != chat_clean else message
+            c.reply_message("Executando no Antigravity...", message, to=chat_clean)
+
+            def _rodar_dev():
+                global dev_running, dev_conv_id
+                try:
+                    import asyncio
+                    from google.antigravity import Agent, LocalAgentConfig, CapabilitiesConfig
+
+                    async def _exec():
+                        global dev_conv_id
+                        os.makedirs(os.path.join(TEMP_DIR, "agy_sessions"), exist_ok=True)
+                        cfg = LocalAgentConfig(
+                            system_instructions=(
+                                "Voce e o assistente de desenvolvimento do bot WhatsApp neste workspace. "
+                                "Responda de forma clara e concisa em portugues. "
+                                "Sempre valide alteracoes Python com 'python -m py_compile'. "
+                                "Se precisar investigar erros, consulte bot.log."
+                            ),
+                            capabilities=CapabilitiesConfig(),
+                            workspaces=[os.getcwd()],
+                            api_key=obter_gemini_api_key() or None,
+                            conversation_id=dev_conv_id,
+                            save_dir=os.path.abspath(os.path.join(TEMP_DIR, "agy_sessions")),
+                        )
+                        async with Agent(cfg) as agent:
+                            resp = await agent.chat(pedido_dev)
+                            chunks = []
+                            async for token in resp:
+                                chunks.append(str(token))
+                            cid_novo = getattr(agent, "conversation_id", None)
+                            if cid_novo:
+                                dev_conv_id = cid_novo
+                            return "".join(chunks).strip()
+
+                    texto_resp = asyncio.run(_exec()) or "Concluido sem texto de retorno."
+                    if len(texto_resp) > 3500:
+                        texto_resp = texto_resp[:3497] + "..."
+                    c.send_message(dest_dev, texto_resp) if quoted_dev is None else c.reply_message(texto_resp, quoted_dev, to=dest_dev)
+                except Exception as err_dev:
+                    print(f"[DEV] Erro no Antigravity: {err_dev}")
+                    try:
+                        c.send_message(dest_dev, f"Erro no .dev: {err_dev}")
+                    except Exception:
+                        pass
+                finally:
+                    with dev_lock:
+                        dev_running = False
+
+            threading.Thread(target=_rodar_dev, daemon=True).start()
             return
 
         if texto_lower in [".ialista", ".iastatus"]:
@@ -2011,6 +2087,7 @@ def on_message(c: NewClient, message: MessageEv):
                 "- .view / .save / .ver : resgata midia marcada para o seu privado",
                 "- .pause / .pausar : pausa o bot para todos os outros usuarios",
                 "- .resume / .despausar / .continuar : retoma o bot normalmente",
+                "- .dev <instrucao|reset> : chama o agente Antigravity no projeto",
                 "- .restart / .reiniciar : reinicia mantendo a sessao",
                 "- .shutdown / .stop / .desligar / .encerrar : desliga e apaga a sessao",
             ])
