@@ -1,4 +1,5 @@
 import os
+import glob
 import json
 import subprocess
 import urllib.parse
@@ -192,9 +193,10 @@ def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, ma
                 return "insuportado"
 
             if entry.get("requested_formats"):
-                total_bytes = sum((f.get("filesize") or f.get("filesize_approx") or 0) for f in entry["requested_formats"])
+                exatos = [f.get("filesize") or 0 for f in entry["requested_formats"]]
+                total_bytes = sum(exatos) if all(exatos) else 0
             else:
-                total_bytes = entry.get("filesize") or entry.get("filesize_approx") or 0
+                total_bytes = entry.get("filesize") or 0
 
             if total_bytes and total_bytes > limite_bytes:
                 return "insuportado"
@@ -248,8 +250,12 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
 
 def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int = 100, max_duration_sec: int = 600) -> tuple[bool, str]:
     try:
-        if os.path.exists(output_mp4_path):
-            os.remove(output_mp4_path)
+        base_sem_ext = os.path.splitext(output_mp4_path)[0]
+        for antigo in glob.glob(base_sem_ext + ".*"):
+            try:
+                os.remove(antigo)
+            except Exception:
+                pass
 
         ydl_opts = {
             "format": (
@@ -258,7 +264,7 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
                 "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
                 "bestvideo[height<=720]+bestaudio/bv*+ba/b/best"
             ),
-            "outtmpl": output_mp4_path,
+            "outtmpl": base_sem_ext + ".%(ext)s",
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
@@ -267,15 +273,21 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
             "retries": 3,
             "fragment_retries": 3,
             "socket_timeout": 30,
+            "http_headers": {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"},
             "max_filesize": max_filesize_mb * 1024 * 1024,
             "match_filter": yt_dlp.utils.match_filter_func(f"duration <=? {max_duration_sec}"),
             "ffmpeg_location": FFMPEG_BIN,
             "merge_output_format": "mp4",
         }
         status = _ytdlp_baixar_com_limite(url, ydl_opts, max_filesize_mb, max_duration_sec)
-        if status == "ok" and os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
-            _garantir_mp4_compativel_whatsapp(output_mp4_path)
-            return True, "ok"
+        if status == "ok":
+            if not (os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0):
+                candidatos = [p for p in glob.glob(base_sem_ext + ".*") if os.path.getsize(p) > 0 and not p.endswith(".part")]
+                if candidatos:
+                    os.replace(candidatos[0], output_mp4_path)
+            if os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
+                _garantir_mp4_compativel_whatsapp(output_mp4_path)
+                return True, "ok"
         return False, status
     except Exception as e:
         print(f"Erro ao baixar video da URL: {e}")

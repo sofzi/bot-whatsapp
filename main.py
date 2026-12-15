@@ -505,7 +505,7 @@ def extrair_url(texto: str) -> str | None:
     match = re.search(r"(https?://[^\s]+)", texto or "")
     if not match:
         return None
-    url = match.group(1)
+    url = match.group(1).rstrip(".,);!?]>\"'")
     try:
         parsed = urllib.parse.urlparse(url)
         host = (parsed.hostname or "").strip().lower()
