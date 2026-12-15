@@ -320,7 +320,7 @@ def get_owner_style_samples() -> list:
     samples = db.get("owner_style_samples", [])
     return [str(s) for s in samples if s] if isinstance(samples, list) else []
 
-def add_owner_style_sample(text: str, max_samples: int = 20):
+def add_owner_style_sample(text: str, max_samples: int = 60):
     limpo = " ".join((text or "").split()).strip()
     if len(limpo) < 4 or len(limpo) > 180:
         return

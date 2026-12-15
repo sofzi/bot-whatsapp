@@ -307,7 +307,7 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
     sys_text = IA_SYSTEM_BASE
     amostras_estilo = db.get_owner_style_samples()
     if amostras_estilo:
-        bloco_estilo = "\n".join(f"- {a}" for a in amostras_estilo[-15:])
+        bloco_estilo = "\n".join(f"- {a}" for a in amostras_estilo[-35:])
         sys_text = (
             f"{sys_text}\n"
             "Exemplos reais de como o dono escreve (imite o ritmo, girias, abreviacoes e tamanho de frase, sem copiar o assunto):\n"
