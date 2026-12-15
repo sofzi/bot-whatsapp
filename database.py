@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 
 DB_FILE = "database.json"
 _db_lock = threading.Lock()
@@ -339,4 +340,31 @@ def clear_owner_style_samples():
     with _db_lock:
         db = _load_db_unlocked()
         db["owner_style_samples"] = []
+        _save_db_unlocked(db)
+
+def get_owner_recent_chats() -> dict:
+    db = load_db()
+    recs = db.get("owner_recent_chats", {})
+    return recs if isinstance(recs, dict) else {}
+
+def record_owner_recent_chat(chat_id: str, name: str, is_group: bool, max_items: int = 40):
+    if not chat_id:
+        return
+    with _db_lock:
+        db = _load_db_unlocked()
+        recs = db.get("owner_recent_chats", {})
+        if not isinstance(recs, dict):
+            recs = {}
+        cur = recs.get(chat_id, {})
+        if not isinstance(cur, dict):
+            cur = {}
+        recs[chat_id] = {
+            "name": (name or cur.get("name") or chat_id)[:80],
+            "is_group": bool(is_group),
+            "last_at": time.time(),
+        }
+        if len(recs) > max_items:
+            ordenados = sorted(recs.items(), key=lambda kv: kv[1].get("last_at", 0), reverse=True)[:max_items]
+            recs = dict(ordenados)
+        db["owner_recent_chats"] = recs
         _save_db_unlocked(db)
