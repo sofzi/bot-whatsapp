@@ -950,7 +950,7 @@ def on_message(c: NewClient, message: MessageEv):
             chaves_remetente.append(src.RecipientAlt.User)
     chaves_chat_ia = _chaves_chat_ia(src, chat, is_group, sender_number, sender.User)
 
-    if texto_mensagem and not texto_lower.startswith("."):
+    if monitorar_conversa and texto_mensagem and not texto_lower.startswith("."):
         autor_hist = "Voce" if is_from_me else ((msg_info.Pushname or "").strip() or f"+{sender_number}")
         linha_hist = f"[{datetime.now().strftime('%H:%M')}] {autor_hist}: {texto_mensagem[:350]}"
         with ia_lock:
@@ -2139,6 +2139,9 @@ def on_message(c: NewClient, message: MessageEv):
         elif pergunta:
             pede_resumo = bool(re.search(r"\b(resum\w*|conversa|histor\w*|assunto|contexto|falaram|disseram|disse|perdi|rolou|chat|acima|mensagen?s)\b", pergunta.lower()))
             if pede_resumo and not tem_img and not tem_aud:
+                if is_group and not monitorar_conversa:
+                    c.reply_message("Resumo de grupo so fica disponivel quando o .antidelete esta ativo neste grupo.", message, to=chat_clean)
+                    return
                 with ia_lock:
                     hist_key = next((ck for ck in chaves_chat_ia if ck in chat_recent_messages), None)
                     ultimas_msgs = list(chat_recent_messages.get(hist_key, [])) if hist_key else []
