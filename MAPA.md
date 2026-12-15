@@ -1,5 +1,7 @@
 # Mapa do Projeto
 
+> Manter enxuto: atualizar apenas ao criar ou mover comandos/arquivos importantes.
+
 ## Arquivos Principais (`main`)
 - `main.py`: Conexao Neonize, `on_message`, comandos, IA, antidelete e `.dev`.
 - `database.py`: Persistencia atomica em `database.json` com `_db_lock` (creditos, bloqueios, antidelete, `ia_chats`, `tts_voice`).
