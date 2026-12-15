@@ -205,12 +205,18 @@ def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, ma
         msg = str(e).lower()
         if "larger than max-filesize" in msg or "does not pass filter" in msg:
             return "insuportado"
+        if any(k in msg for k in ("empty media response", "login required", "cookies", "private", "sign in", "age-restricted")):
+            print(f"Erro no yt_dlp (login/privado): {e}")
+            return "login"
+        if "no video formats found" in msg:
+            print(f"Erro no yt_dlp (sem video): {e}")
+            return "sem_video"
         print(f"Erro no yt_dlp: {e}")
         return "erro"
 
 def _garantir_mp4_compativel_whatsapp(mp4_path: str):
     try:
-        probe = subprocess.run([FFMPEG_BIN, "-i", mp4_path], capture_output=True, text=True, errors="ignore")
+        probe = subprocess.run([FFMPEG_BIN, "-i", mp4_path], capture_output=True, text=True, errors="ignore", timeout=20)
         info = probe.stderr or ""
         tem_h264 = "Video: h264" in info and "yuv420p" in info
         tem_aac = ("Audio: aac" in info) or ("Audio:" not in info)
@@ -222,6 +228,7 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
             FFMPEG_BIN,
             "-y",
             "-i", mp4_path,
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             "-c:v", "libx264",
             "-preset", "veryfast",
             "-crf", "23",
@@ -231,7 +238,7 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
             "-movflags", "+faststart",
             tmp_conv,
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         if res.returncode == 0 and os.path.exists(tmp_conv) and os.path.getsize(tmp_conv) > 0:
             os.replace(tmp_conv, mp4_path)
         elif os.path.exists(tmp_conv):

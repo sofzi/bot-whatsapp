@@ -3318,15 +3318,20 @@ def on_message(c: NewClient, message: MessageEv):
             return
 
         out_video = os.path.join(TEMP_DIR, f"dl_{msg_id}.mp4")
+        dest_dl = owner_jid if (is_from_me and not is_group and chat.Server == "lid" and chat.User == sender.User and owner_jid) else chat_clean
         try:
             ok, motivo_dl = mp.download_social_video(url_alvo, out_video)
             if ok and os.path.exists(out_video):
-                c.send_video(chat_clean, out_video)
+                c.send_video(dest_dl, out_video)
             else:
                 if credito_reservado:
                     db.refund_credit(credito_reservado)
                 if motivo_dl == "insuportado":
                     c.reply_message("Insuportado (limite: 100MB e 10min).", message, to=chat_clean)
+                elif motivo_dl == "login":
+                    c.reply_message("Nao foi possivel baixar: post privado ou exige login na plataforma.", message, to=chat_clean)
+                elif motivo_dl == "sem_video":
+                    c.reply_message("Esse link nao possui video (pode ser apenas foto/carrossel).", message, to=chat_clean)
                 else:
                     c.reply_message("Nao foi possivel baixar o video desse link.", message, to=chat_clean)
         except Exception as e:
