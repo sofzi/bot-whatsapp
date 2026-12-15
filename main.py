@@ -265,6 +265,7 @@ spam_lock = threading.Lock()
 ia_chats_ativos = db.get_ia_chats()
 ia_grupos_liberados = db.get_ia_allowed_groups()
 ia_chat_history = {}
+chat_recent_messages = {}
 ia_user_cooldown = {}
 ia_auto_cooldown = {}
 ia_lock = threading.Lock()
@@ -948,6 +949,20 @@ def on_message(c: NewClient, message: MessageEv):
         if has_field(src, "RecipientAlt") and src.RecipientAlt.User:
             chaves_remetente.append(src.RecipientAlt.User)
     chaves_chat_ia = _chaves_chat_ia(src, chat, is_group, sender_number, sender.User)
+
+    if texto_mensagem and not texto_lower.startswith("."):
+        autor_hist = "Voce" if is_from_me else ((msg_info.Pushname or "").strip() or f"+{sender_number}")
+        linha_hist = f"[{datetime.now().strftime('%H:%M')}] {autor_hist}: {texto_mensagem[:350]}"
+        with ia_lock:
+            hist_key = next((ck for ck in chaves_chat_ia if ck in chat_recent_messages), None)
+            if hist_key is None and chaves_chat_ia:
+                hist_key = chaves_chat_ia[0]
+                if len(chat_recent_messages) >= 80:
+                    chat_recent_messages.pop(next(iter(chat_recent_messages)), None)
+                chat_recent_messages[hist_key] = deque(maxlen=40)
+            if hist_key is not None:
+                chat_recent_messages[hist_key].append(linha_hist)
+
     ia_key_match, _ = _obter_cfg_ia(chaves_chat_ia)
     remetente_bloqueado = False
     if not is_from_me and (texto_lower.startswith(".") or bool(GATILHOS) or (ia_key_match is not None)):
@@ -2122,7 +2137,18 @@ def on_message(c: NewClient, message: MessageEv):
         elif texto_citado:
             prompt_final = f"Analise ou responda a esta mensagem: {texto_citado[:600]}"
         elif pergunta:
-            prompt_final = pergunta[:600]
+            pede_resumo = bool(re.search(r"\b(resum\w*|conversa|histor\w*|assunto|contexto|falaram|disseram|disse|perdi|rolou|chat|acima|mensagen?s)\b", pergunta.lower()))
+            if pede_resumo and not tem_img and not tem_aud:
+                with ia_lock:
+                    hist_key = next((ck for ck in chaves_chat_ia if ck in chat_recent_messages), None)
+                    ultimas_msgs = list(chat_recent_messages.get(hist_key, [])) if hist_key else []
+                if not ultimas_msgs:
+                    c.reply_message("Ainda nao ha mensagens recentes registradas neste chat desde que o bot iniciou.", message, to=chat_clean)
+                    return
+                bloco_hist = "\n".join(ultimas_msgs[-30:])
+                prompt_final = f"Historico recente desta conversa:\n{bloco_hist}\n\nPedido: {pergunta[:600]}"
+            else:
+                prompt_final = pergunta[:600]
         elif tem_aud:
             prompt_final = "Transcreva e resuma este audio de forma clara em portugues."
         else:
