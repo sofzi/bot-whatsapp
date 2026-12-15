@@ -1436,6 +1436,7 @@ def on_message(c: NewClient, message: MessageEv):
                             ),
                             capabilities=CapabilitiesConfig(),
                             workspaces=[os.getcwd()],
+                            model="gemini-3.5-flash-lite",
                             api_key=obter_gemini_api_key() or None,
                             conversation_id=dev_conv_id,
                             save_dir=os.path.abspath(os.path.join(TEMP_DIR, "agy_sessions")),
