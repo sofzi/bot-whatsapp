@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import threading
 import ipaddress
+import socket
 import urllib.parse
 import urllib.request
 import urllib.error
@@ -499,7 +500,14 @@ def extrair_url(texto: str) -> str | None:
             if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
                 return None
         except ValueError:
-            pass
+            try:
+                for res in socket.getaddrinfo(host, None):
+                    ip_resolved = res[4][0].split("%")[0]
+                    ip_obj = ipaddress.ip_address(ip_resolved)
+                    if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
+                        return None
+            except Exception:
+                pass
     except Exception:
         return None
     return url
@@ -597,6 +605,30 @@ def _variantes_br_numero(num: str) -> set:
         elif len(dig) == 12:
             res.add(dig[:4] + "9" + dig[4:])
     return res
+
+def _chaves_chat_ia(src, chat, is_group: bool, sender_number: str, sender_user: str) -> list[str]:
+    if is_group:
+        return [chat.User] if chat and chat.User else []
+    chaves = []
+    candidatos = [chat.User if chat else "", sender_number, sender_user]
+    if has_field(src, "SenderAlt") and src.SenderAlt.User:
+        candidatos.append(src.SenderAlt.User)
+    if has_field(src, "RecipientAlt") and src.RecipientAlt.User:
+        candidatos.append(src.RecipientAlt.User)
+    for c_id in candidatos:
+        if c_id and c_id not in chaves:
+            chaves.append(c_id)
+        for v in _variantes_br_numero(c_id):
+            if v and v not in chaves:
+                chaves.append(v)
+    return chaves
+
+def _obter_cfg_ia(chaves_chat: list[str]):
+    with ia_lock:
+        for ck in chaves_chat:
+            if ck in ia_chats_ativos:
+                return ck, ia_chats_ativos.get(ck, {})
+    return None, {}
 
 def usuario_esta_bloqueado(c: NewClient, chat, is_group: bool, chaves_remetente: list) -> bool:
     blocked_list = db.list_blocked()
@@ -913,8 +945,12 @@ def on_message(c: NewClient, message: MessageEv):
     chaves_remetente = [sender_number, sender.User]
     if not is_group:
         chaves_remetente.append(chat.User)
+        if has_field(src, "RecipientAlt") and src.RecipientAlt.User:
+            chaves_remetente.append(src.RecipientAlt.User)
+    chaves_chat_ia = _chaves_chat_ia(src, chat, is_group, sender_number, sender.User)
+    ia_key_match, _ = _obter_cfg_ia(chaves_chat_ia)
     remetente_bloqueado = False
-    if not is_from_me and (texto_lower.startswith(".") or bool(GATILHOS) or (chat.User in ia_chats_ativos)):
+    if not is_from_me and (texto_lower.startswith(".") or bool(GATILHOS) or (ia_key_match is not None)):
         remetente_bloqueado = usuario_esta_bloqueado(c, chat, is_group, chaves_remetente)
     if remetente_bloqueado and texto_lower.startswith("."):
         return
@@ -1252,10 +1288,15 @@ def on_message(c: NewClient, message: MessageEv):
                     alvo_ia = ctx_ia.mentionedJID[0].split("@")[0].split(":")[0]
             if alvo_ia and instrucao:
                 instrucao = re.sub(rf"@{re.escape(alvo_ia)}\b", "", instrucao).strip()
+            chaves_salvar = [chat.User] if is_group else _chaves_chat_ia(src, chat, False, "", "")
+            if not chaves_salvar:
+                chaves_salvar = [chat.User]
             with ia_lock:
-                ia_chats_ativos[chat.User] = {"instruction": instrucao, "target": alvo_ia}
-                ia_chat_history[chat.User] = deque(maxlen=12)
-            db.set_ia_chat(chat.User, instrucao, alvo_ia)
+                for ck in chaves_salvar:
+                    ia_chats_ativos[ck] = {"instruction": instrucao, "target": alvo_ia}
+                    ia_chat_history[ck] = deque(maxlen=12)
+            for ck in chaves_salvar:
+                db.set_ia_chat(ck, instrucao, alvo_ia)
             msg_ok = f"IA automatica ativada neste chat (somente para +{alvo_ia})." if alvo_ia else "IA automatica ativada neste chat."
             if instrucao:
                 msg_ok += f"\nInstrucao: {instrucao}"
@@ -1263,10 +1304,17 @@ def on_message(c: NewClient, message: MessageEv):
             return
 
         if texto_lower == ".iastop":
+            chaves_remover = [chat.User] if is_group else _chaves_chat_ia(src, chat, False, "", "")
+            if not chaves_remover:
+                chaves_remover = [chat.User]
+            removido = False
             with ia_lock:
-                removido = ia_chats_ativos.pop(chat.User, None) is not None
-                ia_chat_history.pop(chat.User, None)
-            db.remove_ia_chat(chat.User)
+                for ck in chaves_remover:
+                    if ia_chats_ativos.pop(ck, None) is not None:
+                        removido = True
+                    ia_chat_history.pop(ck, None)
+            for ck in chaves_remover:
+                db.remove_ia_chat(ck)
             if removido:
                 c.reply_message("IA automatica desativada neste chat.", message, to=chat_clean)
             else:
@@ -2202,9 +2250,8 @@ def on_message(c: NewClient, message: MessageEv):
         return
 
     if not is_from_me and not remetente_bloqueado and not texto_lower.startswith(".") and texto_mensagem:
-        with ia_lock:
-            ia_ativo = chat.User in ia_chats_ativos
-            cfg_ia = ia_chats_ativos.get(chat.User, {})
+        ia_key, cfg_ia = _obter_cfg_ia(chaves_chat_ia)
+        ia_ativo = ia_key is not None
         if isinstance(cfg_ia, dict):
             instrucao_chat = cfg_ia.get("instruction", "")
             alvo_ia = cfg_ia.get("target", "")
@@ -2214,24 +2261,26 @@ def on_message(c: NewClient, message: MessageEv):
             autor_ia = (msg_info.Pushname or "").strip() or f"+{sender_number}"
             with ia_lock:
                 agora_auto = time.time()
-                if chat.User not in ia_chat_history:
-                    ia_chat_history[chat.User] = deque(maxlen=12)
-                ia_chat_history[chat.User].append({
+                if ia_key not in ia_chat_history:
+                    if len(ia_chat_history) >= 50:
+                        ia_chat_history.pop(next(iter(ia_chat_history)), None)
+                    ia_chat_history[ia_key] = deque(maxlen=12)
+                ia_chat_history[ia_key].append({
                     "role": "user",
                     "parts": [{"text": f"{autor_ia}: {texto_mensagem[:600]}"}],
                 })
-                ultimo_auto = ia_auto_cooldown.get(chat.User, 0)
+                ultimo_auto = ia_auto_cooldown.get(ia_key, 0)
                 pode_responder = (agora_auto - ultimo_auto) >= 3
                 if pode_responder:
-                    ia_auto_cooldown[chat.User] = agora_auto
-                hist_copia = list(ia_chat_history[chat.User])
+                    ia_auto_cooldown[ia_key] = agora_auto
+                hist_copia = list(ia_chat_history[ia_key])
             if pode_responder:
                 instr_final = instrucao_chat or db.get_ia_personality()
                 ok_ia, resp_auto = chamar_gemini(hist_copia, custom_instruction=instr_final)
                 if ok_ia:
                     with ia_lock:
-                        if chat.User in ia_chat_history:
-                            ia_chat_history[chat.User].append({
+                        if ia_key in ia_chat_history:
+                            ia_chat_history[ia_key].append({
                                 "role": "model",
                                 "parts": [{"text": resp_auto}],
                             })
@@ -2239,6 +2288,8 @@ def on_message(c: NewClient, message: MessageEv):
                         c.reply_message(resp_auto, message, to=chat_clean)
                     except Exception as err:
                         print(f"[IA Auto] Erro ao responder: {err}")
+                else:
+                    print(f"[IA Auto] Falha ao gerar resposta em {ia_key}: {resp_auto}")
 
     chaves_usuario = [sender_number, sender.User]
     if not is_group:
