@@ -1293,6 +1293,16 @@ def on_message(c: NewClient, message: MessageEv):
             return
 
     if is_from_me:
+        if texto_lower in [".config", ".configurar", ".painel"]:
+            with config_menu_lock:
+                config_menu_state[chat.User] = {"menu": "main", "expires_at": time.time() + 180}
+            c.reply_message(_render_config_menu("main", chat, is_group), message, to=chat_clean)
+            return
+
+        if texto_mensagem and not texto_lower.startswith("."):
+            if _executar_config_menu(c, message, chat, chat_clean, is_group, texto_mensagem, texto_lower):
+                return
+
         if texto_lower == ".antidelete":
             if is_group:
                 antidelete_grupos_ativos.add(chat.User)
@@ -2337,16 +2347,6 @@ def on_message(c: NewClient, message: MessageEv):
             else:
                 c.reply_message("Anti-link desativado neste grupo.", message, to=chat_clean)
             return
-
-        if texto_lower in [".config", ".configurar", ".painel"]:
-            with config_menu_lock:
-                config_menu_state[chat.User] = {"menu": "main", "expires_at": time.time() + 180}
-            c.reply_message(_render_config_menu("main", chat, is_group), message, to=chat_clean)
-            return
-
-        if texto_mensagem and not texto_lower.startswith("."):
-            if _executar_config_menu(c, message, chat, chat_clean, is_group, texto_mensagem, texto_lower):
-                return
 
     cmds_help = (".comandos", ".ajuda", ".help", ".commands", ".menu")
     if texto_lower in cmds_help or any(texto_lower.startswith(ch + " ") for ch in cmds_help):
