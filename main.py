@@ -714,21 +714,49 @@ def escutar_terminal():
         except (EOFError, KeyboardInterrupt):
             break
 
+def _pode_enviar_no_grupo(g) -> bool:
+    if getattr(getattr(g, "GroupParent", None), "IsParent", False):
+        return False
+    if getattr(getattr(g, "GroupAnnounce", None), "IsAnnounce", False):
+        owner_vars = _variantes_br_numero(owner_number or "")
+        for p in (getattr(g, "Participants", None) or []):
+            if not (getattr(p, "IsAdmin", False) or getattr(p, "IsSuperAdmin", False)):
+                continue
+            p_num = getattr(getattr(p, "PhoneNumber", None), "User", "") or getattr(getattr(p, "JID", None), "User", "")
+            if p_num and (_variantes_br_numero(p_num) & owner_vars):
+                return True
+        return False
+    return True
+
 def _listar_grupos_config(c: NewClient) -> list[tuple[str, str]]:
     global config_grupos_cache
     grupos = []
     try:
         joined = c.get_joined_groups() or []
+        ultimas_atividades = {}
+        for item in message_cache.values():
+            if item.get("is_group"):
+                cname = item.get("chat_name", "")
+                ts = item.get("created_at", 0)
+                if ts > ultimas_atividades.get(cname, 0):
+                    ultimas_atividades[cname] = ts
+        with ia_lock:
+            ativos_set = set(ia_chats_ativos.keys()) | set(ia_grupos_liberados)
+
         for g in joined:
+            if not _pode_enviar_no_grupo(g):
+                continue
             gid = getattr(getattr(g, "JID", None), "User", "")
             nome = getattr(getattr(g, "GroupName", None), "Name", "") or gid
             if gid:
-                grupos.append((gid, nome))
-        grupos.sort(key=lambda x: x[1].lower())
+                ts_rec = ultimas_atividades.get(f"Grupo {nome}", 0) or ultimas_atividades.get(f"Grupo ({gid})", 0)
+                ativo_prio = 1 if gid in ativos_set else 0
+                grupos.append((gid, nome, ativo_prio, ts_rec))
+        grupos.sort(key=lambda x: (-x[2], -x[3], x[1].lower()))
     except Exception:
         pass
     if grupos:
-        config_grupos_cache = grupos
+        config_grupos_cache = [(gid, nome) for gid, nome, _, _ in grupos]
     return config_grupos_cache
 
 def _nome_legivel_chat(c: NewClient, cid: str) -> str:
