@@ -276,6 +276,7 @@ dev_running = False
 dev_conv_id = None
 config_menu_state = {}
 config_menu_lock = threading.Lock()
+config_grupos_cache = []
 IA_SYSTEM_BASE = (
     "Responda sempre como se fosse o proprio dono da conta conversando no WhatsApp, de forma natural e curta. "
     "NAO use emojis, NAO de sermoes, NAO use listas longas nem linguagem formal de robo. "
@@ -713,7 +714,40 @@ def escutar_terminal():
         except (EOFError, KeyboardInterrupt):
             break
 
-def _render_config_menu(sub: str, chat, is_group: bool) -> str:
+def _listar_grupos_config(c: NewClient) -> list[tuple[str, str]]:
+    global config_grupos_cache
+    grupos = []
+    try:
+        joined = c.get_joined_groups() or []
+        for g in joined:
+            gid = getattr(getattr(g, "JID", None), "User", "")
+            nome = getattr(getattr(g, "GroupName", None), "Name", "") or gid
+            if gid:
+                grupos.append((gid, nome))
+        grupos.sort(key=lambda x: x[1].lower())
+    except Exception:
+        pass
+    if grupos:
+        config_grupos_cache = grupos
+    return config_grupos_cache
+
+def _nome_legivel_chat(c: NewClient, cid: str) -> str:
+    for gid, gname in config_grupos_cache:
+        if gid == cid:
+            return f"Grupo {gname}"
+    if "-" in cid or len(cid) >= 16:
+        try:
+            g_info = c.get_group_info(build_jid(cid, "g.us"))
+            if g_info and g_info.GroupName and g_info.GroupName.Name:
+                return f"Grupo {g_info.GroupName.Name}"
+        except Exception:
+            pass
+    for item in reversed(list(message_cache.values())):
+        if item.get("sender_number") == cid and item.get("pushname"):
+            return f"{item['pushname']} (+{cid})"
+    return f"+{cid}"
+
+def _render_config_menu(sub: str, chat, is_group: bool, c: NewClient = None) -> str:
     if sub == "bot":
         estado_bot = "Pausado" if bot_pausado else "Ativo"
         return (
@@ -727,16 +761,54 @@ def _render_config_menu(sub: str, chat, is_group: bool) -> str:
     if sub == "ia":
         pers = db.get_ia_personality()
         qtd_amostras = len(db.get_owner_style_samples())
-        ia_grp = "Liberado" if (is_group and chat.User in ia_grupos_liberados) else "Bloqueado"
         return (
             "*Config > IA e Estilo*\n"
             "1. Ver personalidade atual\n"
             f"2 <texto|reset>. Mudar personalidade ({'definida' if pers else 'padrao'})\n"
             f"3 [limpar]. Amostras de estilo: {qtd_amostras} salvas\n"
-            "4. Listar chats com .iastart e grupos .iaon\n"
-            f"5. Alternar .iaon neste grupo (atual: {ia_grp})\n"
+            "4. Gerenciar .iastart (ver e ligar/desligar de fora)\n"
+            "5. Gerenciar .iaon em grupos (ligar/desligar de fora)\n"
             "0. Voltar | 'sair' fecha"
         )
+    if sub == "ia_start":
+        grupos = _listar_grupos_config(c) if c else config_grupos_cache
+        with ia_lock:
+            ativos_copia = dict(ia_chats_ativos)
+        linhas = ["*Config > Gerenciar .iastart*"]
+        if ativos_copia:
+            linhas.append("Ativos agora:")
+            vistos = set()
+            for cid, cfg in ativos_copia.items():
+                label = _nome_legivel_chat(c, cid) if c else f"+{cid}"
+                if label in vistos:
+                    continue
+                vistos.add(label)
+                instr = cfg.get("instruction", "") if isinstance(cfg, dict) else str(cfg or "")
+                linhas.append(f"- {label} ({cid})" + (f" | {instr[:40]}" if instr else ""))
+        else:
+            linhas.append("Ativos agora: nenhum")
+        if grupos:
+            linhas.append("\nGrupos (envie o numero para alternar, ou '<n> <instrucao>'):")
+            for idx, (gid, gname) in enumerate(grupos[:25], 1):
+                st_g = "ON" if gid in ativos_copia else "OFF"
+                linhas.append(f"{idx}. [{st_g}] {gname}")
+        linhas.append("\nPrivado: envie '<telefone> [instrucao]' ou 'off <telefone>'")
+        linhas.append("0. Voltar | 'sair' fecha")
+        return "\n".join(linhas)
+    if sub == "ia_on":
+        grupos = _listar_grupos_config(c) if c else config_grupos_cache
+        with ia_lock:
+            liberados = set(ia_grupos_liberados)
+        linhas = ["*Config > Gerenciar .iaon (Grupos)*"]
+        if grupos:
+            linhas.append("Envie o numero do grupo para ligar/desligar .ia e .tts:")
+            for idx, (gid, gname) in enumerate(grupos[:25], 1):
+                st_g = "ON" if gid in liberados else "OFF"
+                linhas.append(f"{idx}. [{st_g}] {gname}")
+        else:
+            linhas.append("Nenhum grupo encontrado.")
+        linhas.append("0. Voltar | 'sair' fecha")
+        return "\n".join(linhas)
     if sub == "tts":
         voz_atual = db.get_tts_voice()
         return (
@@ -802,7 +874,7 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
     partes = texto_mensagem.split(None, 1)
     opc = partes[0].strip().lower()
     resto = partes[1].strip() if len(partes) > 1 else ""
-    if opc not in ["0", "1", "2", "3", "4", "5", "6"]:
+    if sub not in ("ia_start", "ia_on") and opc not in ["0", "1", "2", "3", "4", "5", "6"]:
         return False
 
     def _renovar(novo_sub: str):
@@ -810,15 +882,16 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
             config_menu_state[chat.User] = {"menu": novo_sub, "expires_at": time.time() + 180}
 
     if opc == "0":
-        _renovar("main")
-        c.reply_message(_render_config_menu("main", chat, is_group), message, to=chat_clean)
+        destino_voltar = "ia" if sub in ("ia_start", "ia_on") else "main"
+        _renovar(destino_voltar)
+        c.reply_message(_render_config_menu(destino_voltar, chat, is_group, c), message, to=chat_clean)
         return True
 
     if sub == "main":
         mapa = {"1": "bot", "2": "ia", "3": "tts", "4": "grupos", "5": "users"}
         if opc in mapa:
             _renovar(mapa[opc])
-            c.reply_message(_render_config_menu(mapa[opc], chat, is_group), message, to=chat_clean)
+            c.reply_message(_render_config_menu(mapa[opc], chat, is_group, c), message, to=chat_clean)
             return True
         return False
 
@@ -871,29 +944,86 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
                 preview = "\n".join(f"- {a}" for a in am[-8:]) if am else "(nenhuma ainda)"
                 c.reply_message(f"Amostras salvas: {len(am)}\nUltimas:\n{preview}\n\nEnvie '3 limpar' para zerar.", message, to=chat_clean)
         elif opc == "4":
-            with ia_lock:
-                ativos = list(ia_chats_ativos.keys())
-                liberados = sorted(list(ia_grupos_liberados))
-            c.reply_message(
-                f"Chats com .iastart ({len(ativos)}): {', '.join(ativos[:10]) or 'nenhum'}\n"
-                f"Grupos com .iaon ({len(liberados)}): {', '.join(liberados[:10]) or 'nenhum'}",
-                message,
-                to=chat_clean,
-            )
+            _renovar("ia_start")
+            c.reply_message(_render_config_menu("ia_start", chat, is_group, c), message, to=chat_clean)
         elif opc == "5":
-            if not is_group:
-                c.reply_message("Entre em um grupo para alternar .iaon.", message, to=chat_clean)
-            else:
+            _renovar("ia_on")
+            c.reply_message(_render_config_menu("ia_on", chat, is_group, c), message, to=chat_clean)
+        return True
+
+    if sub == "ia_start":
+        if opc == "off" and resto:
+            dig = re.sub(r"\D", "", resto)
+            chaves_rem = sorted(list(_variantes_br_numero(dig))) if dig else [resto]
+            with ia_lock:
+                for ck in chaves_rem:
+                    ia_chats_ativos.pop(ck, None)
+                    ia_chat_history.pop(ck, None)
+            for ck in chaves_rem:
+                db.remove_ia_chat(ck)
+            c.reply_message(_render_config_menu("ia_start", chat, is_group, c), message, to=chat_clean)
+            return True
+        if opc.isdigit():
+            val = int(opc)
+            if 1 <= val <= len(config_grupos_cache):
+                gid, gname = config_grupos_cache[val - 1]
                 with ia_lock:
-                    if chat.User in ia_grupos_liberados:
-                        ia_grupos_liberados.discard(chat.User)
+                    ja_ativo = gid in ia_chats_ativos
+                    if ja_ativo and not resto:
+                        ia_chats_ativos.pop(gid, None)
+                        ia_chat_history.pop(gid, None)
+                        ativou = False
+                    else:
+                        ia_chats_ativos[gid] = {"instruction": resto, "target": ""}
+                        ia_chat_history[gid] = deque(maxlen=12)
+                        ativou = True
+                if ativou:
+                    db.set_ia_chat(gid, resto, "")
+                else:
+                    db.remove_ia_chat(gid)
+                c.reply_message(
+                    f".iastart {'ativado' if ativou else 'desativado'} em {gname}.\n\n" + _render_config_menu("ia_start", chat, is_group, c),
+                    message,
+                    to=chat_clean,
+                )
+                return True
+            dig = re.sub(r"\D", "", opc)
+            if 10 <= len(dig) <= 15:
+                chaves_sal = sorted(list(_variantes_br_numero(dig))) or [dig]
+                with ia_lock:
+                    for ck in chaves_sal:
+                        ia_chats_ativos[ck] = {"instruction": resto, "target": ""}
+                        ia_chat_history[ck] = deque(maxlen=12)
+                for ck in chaves_sal:
+                    db.set_ia_chat(ck, resto, "")
+                c.reply_message(
+                    f".iastart ativado para +{dig}.\n\n" + _render_config_menu("ia_start", chat, is_group, c),
+                    message,
+                    to=chat_clean,
+                )
+                return True
+        return False
+
+    if sub == "ia_on":
+        if opc.isdigit():
+            val = int(opc)
+            if 1 <= val <= len(config_grupos_cache):
+                gid, gname = config_grupos_cache[val - 1]
+                with ia_lock:
+                    if gid in ia_grupos_liberados:
+                        ia_grupos_liberados.discard(gid)
                         estado = False
                     else:
-                        ia_grupos_liberados.add(chat.User)
+                        ia_grupos_liberados.add(gid)
                         estado = True
-                db.set_ia_allowed_group(chat.User, estado)
-                c.reply_message(f"Comando .ia {'liberado' if estado else 'bloqueado'} neste grupo.", message, to=chat_clean)
-        return True
+                db.set_ia_allowed_group(gid, estado)
+                c.reply_message(
+                    f".ia {'liberado' if estado else 'bloqueado'} em {gname}.\n\n" + _render_config_menu("ia_on", chat, is_group, c),
+                    message,
+                    to=chat_clean,
+                )
+                return True
+        return False
 
     if sub == "tts":
         vozes_mapa = {"1": "francisca", "2": "antonio", "3": "thalita", "4": "duarte", "5": "raquel", "6": "google"}
