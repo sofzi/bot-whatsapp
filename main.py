@@ -3375,6 +3375,7 @@ def on_message(c: NewClient, message: MessageEv):
 
         in_video = os.path.join(TEMP_DIR, f"mp3in_{msg_id}.mp4")
         out_mp3 = os.path.join(TEMP_DIR, f"mp3out_{msg_id}.mp3")
+        dest_audio = owner_jid if (is_from_me and not is_group and chat.Server == "lid" and chat.User == sender.User and owner_jid) else chat_clean
         try:
             motivo_dl = "ok"
             if video_target:
@@ -3384,12 +3385,14 @@ def on_message(c: NewClient, message: MessageEv):
                 ok, motivo_dl = mp.download_social_audio(url_alvo, out_mp3)
 
             if ok and os.path.exists(out_mp3):
-                c.send_audio(chat_clean, out_mp3)
+                c.send_audio(dest_audio, out_mp3)
             else:
                 if credito_reservado:
                     db.refund_credit(credito_reservado)
                 if motivo_dl == "insuportado":
                     c.reply_message("Insuportado (limite: 100MB e 10min).", message, to=chat_clean)
+                elif motivo_dl == "login":
+                    c.reply_message("Nao foi possivel baixar: post privado ou exige login na plataforma.", message, to=chat_clean)
                 else:
                     c.reply_message("Nao foi possivel obter o audio desse link.", message, to=chat_clean)
         except Exception as e:

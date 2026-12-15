@@ -220,9 +220,10 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
     try:
         probe = subprocess.run([FFMPEG_BIN, "-i", mp4_path], capture_output=True, text=True, errors="ignore", timeout=20)
         info = probe.stderr or ""
+        tem_mp4 = "mov,mp4,m4a" in info
         tem_h264 = "Video: h264" in info and "yuv420p" in info
         tem_aac = ("Audio: aac" in info) or ("Audio:" not in info)
-        if tem_h264 and tem_aac:
+        if tem_mp4 and tem_h264 and tem_aac:
             return
 
         tmp_conv = mp4_path + ".conv.mp4"
