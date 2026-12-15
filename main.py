@@ -1327,25 +1327,49 @@ def on_message(c: NewClient, message: MessageEv):
                     alvo_ia = ctx_ia.mentionedJID[0].split("@")[0].split(":")[0]
             if alvo_ia and instrucao:
                 instrucao = re.sub(rf"@{re.escape(alvo_ia)}\b", "", instrucao).strip()
-            chaves_salvar = [chat.User] if is_group else _chaves_chat_ia(src, chat, False, "", "")
-            if not chaves_salvar:
-                chaves_salvar = [chat.User]
+
+            num_remoto = ""
+            if not alvo_ia and instrucao:
+                tok_rem = instrucao.split(None, 1)
+                dig_rem = re.sub(r"\D", "", tok_rem[0])
+                if 10 <= len(dig_rem) <= 15 and tok_rem[0].lstrip("+").replace("-", "").isdigit():
+                    num_remoto = dig_rem
+                    instrucao = tok_rem[1].strip() if len(tok_rem) > 1 else ""
+
+            if num_remoto:
+                chaves_salvar = sorted(list(_variantes_br_numero(num_remoto))) or [num_remoto]
+            else:
+                chaves_salvar = [chat.User] if is_group else _chaves_chat_ia(src, chat, False, "", "")
+                if not chaves_salvar:
+                    chaves_salvar = [chat.User]
+
             with ia_lock:
                 for ck in chaves_salvar:
                     ia_chats_ativos[ck] = {"instruction": instrucao, "target": alvo_ia}
                     ia_chat_history[ck] = deque(maxlen=12)
             for ck in chaves_salvar:
                 db.set_ia_chat(ck, instrucao, alvo_ia)
-            msg_ok = f"IA automatica ativada neste chat (somente para +{alvo_ia})." if alvo_ia else "IA automatica ativada neste chat."
+
+            if num_remoto:
+                msg_ok = f"IA automatica ativada remotamente para +{num_remoto}."
+            elif alvo_ia:
+                msg_ok = f"IA automatica ativada neste chat (somente para +{alvo_ia})."
+            else:
+                msg_ok = "IA automatica ativada neste chat."
             if instrucao:
                 msg_ok += f"\nInstrucao: {instrucao}"
             c.reply_message(msg_ok, message, to=chat_clean)
             return
 
-        if texto_lower == ".iastop":
-            chaves_remover = [chat.User] if is_group else _chaves_chat_ia(src, chat, False, "", "")
-            if not chaves_remover:
-                chaves_remover = [chat.User]
+        if texto_lower == ".iastop" or texto_lower.startswith(".iastop "):
+            arg_stop = texto_mensagem.split(" ", 1)[1].strip() if " " in texto_mensagem else ""
+            dig_stop = re.sub(r"\D", "", arg_stop)
+            if arg_stop and 10 <= len(dig_stop) <= 15:
+                chaves_remover = sorted(list(_variantes_br_numero(dig_stop))) or [dig_stop]
+            else:
+                chaves_remover = [chat.User] if is_group else _chaves_chat_ia(src, chat, False, "", "")
+                if not chaves_remover:
+                    chaves_remover = [chat.User]
             removido = False
             with ia_lock:
                 for ck in chaves_remover:
@@ -1355,9 +1379,10 @@ def on_message(c: NewClient, message: MessageEv):
             for ck in chaves_remover:
                 db.remove_ia_chat(ck)
             if removido:
-                c.reply_message("IA automatica desativada neste chat.", message, to=chat_clean)
+                msg_stop = f"IA automatica desativada para +{dig_stop}." if (arg_stop and 10 <= len(dig_stop) <= 15) else "IA automatica desativada neste chat."
+                c.reply_message(msg_stop, message, to=chat_clean)
             else:
-                c.reply_message("IA automatica nao estava ativa neste chat.", message, to=chat_clean)
+                c.reply_message("IA automatica nao estava ativa.", message, to=chat_clean)
             return
 
         if texto_lower == ".iapersonalidade" or texto_lower.startswith(".iapersonalidade "):
@@ -2053,7 +2078,64 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Anti-link desativado neste grupo.", message, to=chat_clean)
             return
 
-    if texto_lower in [".comandos", ".ajuda", ".help", ".commands", ".menu"]:
+    cmds_help = (".comandos", ".ajuda", ".help", ".commands", ".menu")
+    if texto_lower in cmds_help or any(texto_lower.startswith(ch + " ") for ch in cmds_help):
+        arg_help = texto_lower.split(" ", 1)[1].strip().lstrip(".") if " " in texto_lower else ""
+        if arg_help:
+            ajuda_publica = {
+                "fig": ".fig / .sticker — Envie ou responda a uma foto/video (ate 10s) para criar figurinha. Use .fign para manter a proporcao sem cortar.",
+                "sticker": ".sticker / .fig — Envie ou responda a uma foto/video (ate 10s) para criar figurinha.",
+                "fign": ".fign — Cria figurinha mantendo a proporcao original sem recortar.",
+                "figsom": ".figsom / .audiosticker — Envie um video, responda a uma figurinha com som ou cole um link para criar figurinha com audio.",
+                "audiosticker": ".audiosticker / .figsom — Cria figurinha com som a partir de video, link ou outra figurinha sonora.",
+                "roubar": ".roubar / .take [pack | author] — Responda a uma figurinha para copiar trocando o nome do pacote e autor.",
+                "take": ".take / .roubar [pack | author] — Copia a figurinha respondida mudando pacote e autor.",
+                "toimg": ".toimg / .parafoto — Responda a uma figurinha para converter em foto ou video (mantendo o som se tiver).",
+                "dl": ".dl / .download <link> — Baixa video de TikTok, Reels, Shorts, X, etc.",
+                "download": ".download / .dl <link> — Baixa video de redes sociais.",
+                "audio": ".audio / .mp3 <link ou video> — Baixa ou extrai o audio em MP3.",
+                "mp3": ".mp3 / .audio <link ou video> — Extrai o audio em MP3.",
+                "ia": ".ia <pergunta> — Pergunta para a IA (aceita foto, audio ou mensagem citada). Tambem resume a conversa com '.ia resuma a conversa'.",
+                "tts": ".tts [voz] <texto> — Converte texto (ou mensagem respondida) em audio de voz.\nVozes: francisca, antonio, thalita, duarte, raquel, google.\nEx: .tts antonio bom dia",
+                "remind": ".remind / .lembrete <tempo> <msg> — Agenda lembrete (ex: .remind 30m ver o forno). Requer .sudo ou admin.",
+                "lembrete": ".lembrete / .remind <tempo> <msg> — Agenda lembrete (ex: .lembrete 2h ligar).",
+                "bonus": ".bonus — Ganha 2 creditos gratis (1 vez por usuario).",
+                "saldo": ".saldo / .creditos — Mostra seus creditos restantes.",
+                "ping": ".ping — Mostra se o bot esta online e o tempo de resposta.",
+            }
+            ajuda_admin = {
+                "iastart": (
+                    ".iastart — Ativa resposta automatica da IA.\n"
+                    "1. Dentro do chat: .iastart [instrucao]\n"
+                    "2. Focar uma pessoa no grupo: mencione @pessoa ou responda uma msg dela com .iastart [instrucao]\n"
+                    "3. Sem estar no chat (pelo seu privado): .iastart 5511999999999 [instrucao]"
+                ),
+                "iastop": ".iastop [numero] — Desativa a IA automatica no chat atual ou remotamente passando o numero (ex: .iastop 5511999999999).",
+                "iapersonalidade": ".iapersonalidade <texto|reset> — Define ou reseta a instrucao adicional global da IA.",
+                "iaon": ".iaon / .iaoff — Libera ou bloqueia o comando .ia e .tts para todos no grupo atual.",
+                "iaoff": ".iaoff — Bloqueia .ia e .tts para membros comuns no grupo atual.",
+                "iastatus": ".iastatus / .ialista — Lista chats com IA automatica ativa e grupos liberados.",
+                "ialista": ".ialista / .iastatus — Lista chats com IA automatica ativa.",
+                "ttsvoz": ".ttsvoz <nome> — Define a voz padrao do .tts (francisca, antonio, thalita, duarte, raquel, google).",
+                "dev": ".dev <instrucao|reset> — Envia instrucao ao agente Antigravity para editar/verificar o projeto. Use '.dev reset' para nova sessao.",
+                "agy": ".agy <instrucao|reset> — Mesmo que .dev.",
+                "antidelete": ".antidelete / .stopantidelete — Ativa ou desativa monitoramento de mensagens apagadas/editadas no grupo.",
+                "tagall": ".tagall / .todos [tempo] [texto] — Marca todos do grupo. No privado, use '.tagall' para listar grupos e '.tagall <numero> [texto]' para enviar sem aparecer no grupo.",
+                "todos": ".todos / .tagall — Marca todos os membros do grupo.",
+                "view": ".view / .ver / .save — Responda uma midia (inclusive visualizacao unica) para salvar no seu privado.",
+                "authorize": ".authorize <numero> [qtd] — Libera creditos para um usuario.",
+                "block": ".block / .bloquear <numero> — Bloqueia usuario em silencio.",
+                "pause": ".pause / .pausar — Pausa o bot para todos os outros usuarios (.resume para voltar).",
+                "restart": ".restart — Reinicia o bot mantendo a sessao.",
+                "shutdown": ".shutdown / .desligar — Encerra o bot e apaga a sessao.",
+            }
+            desc_help = ajuda_publica.get(arg_help) or (ajuda_admin.get(arg_help) if is_from_me else None)
+            if desc_help:
+                c.reply_message(desc_help, message, to=chat_clean)
+            else:
+                c.reply_message(f"Sem ajuda detalhada para '.{arg_help}'. Envie .help para ver a lista de comandos.", message, to=chat_clean)
+            return
+
         linhas = [
             "Comandos disponiveis:",
             "- .soundsticker / .audiosticker / .figsom : cria figurinha com som (video ou link, ate 10s)",
@@ -2112,7 +2194,11 @@ def on_message(c: NewClient, message: MessageEv):
                 "- .dev <instrucao|reset> : chama o agente Antigravity no projeto",
                 "- .restart / .reiniciar : reinicia mantendo a sessao",
                 "- .shutdown / .stop / .desligar / .encerrar : desliga e apaga a sessao",
+                "",
+                "Dica: envie .help <comando> para ver detalhes e exemplos (ex: .help iastart).",
             ])
+        else:
+            linhas.append("\nDica: envie .help <comando> para ver detalhes (ex: .help tts).")
         c.reply_message("\n".join(linhas), message, to=chat_clean)
         return
 
