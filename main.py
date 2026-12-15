@@ -1427,7 +1427,9 @@ def on_message(c: NewClient, message: MessageEv):
                         os.makedirs(os.path.join(TEMP_DIR, "agy_sessions"), exist_ok=True)
                         cfg = LocalAgentConfig(
                             system_instructions=(
-                                "Voce e o assistente de desenvolvimento do bot WhatsApp neste workspace. "
+                                "Voce e o assistente de desenvolvimento do bot WhatsApp em Python neste workspace "
+                                "(arquivos principais: main.py, database.py, media_processor.py). "
+                                "Nao procure package.json, pom.xml ou arquivos de outras linguagens. "
                                 "Responda de forma clara e concisa em portugues. "
                                 "Sempre valide alteracoes Python com 'python -m py_compile'. "
                                 "Se precisar investigar erros, consulte bot.log."
@@ -1439,14 +1441,12 @@ def on_message(c: NewClient, message: MessageEv):
                             save_dir=os.path.abspath(os.path.join(TEMP_DIR, "agy_sessions")),
                         )
                         async with Agent(cfg) as agent:
-                            resp = await agent.chat(pedido_dev)
-                            chunks = []
-                            async for token in resp:
-                                chunks.append(str(token))
+                            resp = await asyncio.wait_for(agent.chat(pedido_dev), timeout=120)
+                            texto_final = await asyncio.wait_for(resp.text(), timeout=120)
                             cid_novo = getattr(agent, "conversation_id", None)
                             if cid_novo:
                                 dev_conv_id = cid_novo
-                            return "".join(chunks).strip()
+                            return texto_final.strip()
 
                     texto_resp = asyncio.run(_exec()) or "Concluido sem texto de retorno."
                     if len(texto_resp) > 3500:
