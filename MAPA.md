@@ -16,7 +16,7 @@
 - `on_message` / Anti-delete & Anti-edit: ~L722-L830
 - `comandos_adm` / anti-spam / bloqueio: ~L890-L1005
 - Comandos do dono (`is_from_me`): ~L1010-L1480
-  - `.antidelete`, `.view`, `.tagall`, `.iastart`/`.iastop`, `.iapersonalidade`, `.iaon`/`.iaoff`, `.ttsvoz`, `.dev`/`.agy` (~L1397), `.pausar`, `.restart`, `.desligar`
+  - `.antidelete`, `.view`, `.tagall`, `.iastart`/`.iastop`, `.iapersonalidade`, `.iaon`/`.iaoff`, `.ttsvoz`, `.dev`/`.agy`, `.config`/`.painel` (menu global interativo), `.pausar`, `.restart`, `.desligar`
 - `.menu` / `.help`: ~L2035
 - `.ia` (texto, foto, audio e resumo de chat): ~L2168
 - `.tts` (vozes Edge TTS + Google fallback, suporte a `@lid` proprio): ~L2299

@@ -274,6 +274,8 @@ tts_lock = threading.Lock()
 dev_lock = threading.Lock()
 dev_running = False
 dev_conv_id = None
+config_menu_state = {}
+config_menu_lock = threading.Lock()
 IA_SYSTEM_BASE = (
     "Responda sempre como se fosse o proprio dono da conta conversando no WhatsApp, de forma natural e curta. "
     "NAO use emojis, NAO de sermoes, NAO use listas longas nem linguagem formal de robo. "
@@ -711,6 +713,261 @@ def escutar_terminal():
         except (EOFError, KeyboardInterrupt):
             break
 
+def _render_config_menu(sub: str, chat, is_group: bool) -> str:
+    if sub == "bot":
+        estado_bot = "Pausado" if bot_pausado else "Ativo"
+        return (
+            "*Config > Bot e Sistema*\n"
+            f"1. Pausar/Retomar bot (atual: {estado_bot})\n"
+            "2. Ver status / uptime / cache\n"
+            "3. Limpar cache e temporarios\n"
+            "4. Reiniciar bot\n"
+            "0. Voltar | 'sair' fecha"
+        )
+    if sub == "ia":
+        pers = db.get_ia_personality()
+        qtd_amostras = len(db.get_owner_style_samples())
+        ia_grp = "Liberado" if (is_group and chat.User in ia_grupos_liberados) else "Bloqueado"
+        return (
+            "*Config > IA e Estilo*\n"
+            "1. Ver personalidade atual\n"
+            f"2 <texto|reset>. Mudar personalidade ({'definida' if pers else 'padrao'})\n"
+            f"3 [limpar]. Amostras de estilo: {qtd_amostras} salvas\n"
+            "4. Listar chats com .iastart e grupos .iaon\n"
+            f"5. Alternar .iaon neste grupo (atual: {ia_grp})\n"
+            "0. Voltar | 'sair' fecha"
+        )
+    if sub == "tts":
+        voz_atual = db.get_tts_voice()
+        return (
+            "*Config > Voz (TTS)*\n"
+            f"Voz padrao atual: {voz_atual}\n"
+            "1. francisca\n"
+            "2. antonio\n"
+            "3. thalita\n"
+            "4. duarte\n"
+            "5. raquel\n"
+            "6. google\n"
+            "0. Voltar | 'sair' fecha"
+        )
+    if sub == "grupos":
+        ad_global = "Ligado" if antidelete_grupos_global else "Desligado"
+        ad_local = "Ligado" if (is_group and chat.User in antidelete_grupos_ativos) else "Desligado"
+        al_local = "Ligado" if (is_group and chat.User in antilink_grupos) else "Desligado"
+        return (
+            "*Config > Anti-Delete e Grupos*\n"
+            f"1. Anti-delete global em grupos (atual: {ad_global})\n"
+            f"2. Anti-delete neste grupo (atual: {ad_local})\n"
+            f"3. Anti-link neste grupo (atual: {al_local})\n"
+            "0. Voltar | 'sair' fecha"
+        )
+    if sub == "users":
+        return (
+            "*Config > Usuarios e Bloqueios*\n"
+            "1. Listar autorizados e creditos\n"
+            "2. Listar bloqueados\n"
+            "3 <numero> [qtd]. Autorizar usuario\n"
+            "4 <numero>. Remover autorizacao\n"
+            "5 <numero>. Bloquear usuario\n"
+            "6 <numero>. Desbloquear usuario\n"
+            "0. Voltar | 'sair' fecha"
+        )
+    estado_bot = "Pausado" if bot_pausado else "Ativo"
+    return (
+        "*Configuracoes Globais*\n"
+        f"1. Bot e Sistema ({estado_bot})\n"
+        "2. IA e Estilo\n"
+        f"3. Voz TTS ({db.get_tts_voice()})\n"
+        "4. Anti-Delete e Grupos\n"
+        "5. Usuarios e Bloqueios\n"
+        "Envie o numero ou 'sair' para fechar."
+    )
+
+def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is_group: bool, texto_mensagem: str, texto_lower: str) -> bool:
+    global bot_pausado, antidelete_grupos_global
+    agora = time.time()
+    with config_menu_lock:
+        st = config_menu_state.get(chat.User)
+        if not st or agora > st.get("expires_at", 0):
+            config_menu_state.pop(chat.User, None)
+            return False
+        sub = st.get("menu", "main")
+
+    if texto_lower in ["sair", "fechar", "cancelar"]:
+        with config_menu_lock:
+            config_menu_state.pop(chat.User, None)
+        c.reply_message("Menu de configuracoes fechado.", message, to=chat_clean)
+        return True
+
+    partes = texto_mensagem.split(None, 1)
+    opc = partes[0].strip().lower()
+    resto = partes[1].strip() if len(partes) > 1 else ""
+    if opc not in ["0", "1", "2", "3", "4", "5", "6"]:
+        return False
+
+    def _renovar(novo_sub: str):
+        with config_menu_lock:
+            config_menu_state[chat.User] = {"menu": novo_sub, "expires_at": time.time() + 180}
+
+    if opc == "0":
+        _renovar("main")
+        c.reply_message(_render_config_menu("main", chat, is_group), message, to=chat_clean)
+        return True
+
+    if sub == "main":
+        mapa = {"1": "bot", "2": "ia", "3": "tts", "4": "grupos", "5": "users"}
+        if opc in mapa:
+            _renovar(mapa[opc])
+            c.reply_message(_render_config_menu(mapa[opc], chat, is_group), message, to=chat_clean)
+            return True
+        return False
+
+    _renovar(sub)
+    if sub == "bot":
+        if opc == "1":
+            bot_pausado = not bot_pausado
+            db.set_bot_paused(bot_pausado)
+            c.reply_message(f"Bot {'pausado' if bot_pausado else 'retomado'} para outros usuarios.", message, to=chat_clean)
+        elif opc == "2":
+            uptime_str = formatar_uptime(time.time() - bot_start_time)
+            c.reply_message(
+                f"Uptime: {uptime_str}\nCache mensagens: {len(message_cache)}\nAutorizados: {len(db.list_authorized())}",
+                message,
+                to=chat_clean,
+            )
+        elif opc == "3":
+            for k in list(message_cache.keys()):
+                item = message_cache.pop(k, None)
+                if item and item.get("media_path") and os.path.exists(item["media_path"]):
+                    try:
+                        os.remove(item["media_path"])
+                    except Exception:
+                        pass
+            c.reply_message("Cache limpo.", message, to=chat_clean)
+        elif opc == "4":
+            c.reply_message("Reiniciando bot mantendo a sessao...", message, to=chat_clean)
+            threading.Timer(1.0, reiniciar_mantendo_sessao).start()
+        return True
+
+    if sub == "ia":
+        if opc == "1":
+            atual = db.get_ia_personality()
+            c.reply_message(f"Personalidade atual:\n{atual}" if atual else "Personalidade no modo padrao.", message, to=chat_clean)
+        elif opc == "2":
+            if not resto:
+                c.reply_message("Uso: 2 <texto da personalidade> (ou 2 reset)", message, to=chat_clean)
+            elif resto.lower() in ["reset", "padrao", "normal", "limpar"]:
+                db.set_ia_personality("")
+                c.reply_message("Personalidade voltou ao modo padrao.", message, to=chat_clean)
+            else:
+                db.set_ia_personality(resto)
+                c.reply_message(f"Personalidade atualizada para:\n{resto}", message, to=chat_clean)
+        elif opc == "3":
+            if resto.lower() in ["limpar", "reset", "zerar"]:
+                db.clear_owner_style_samples()
+                c.reply_message("Amostras de estilo zeradas.", message, to=chat_clean)
+            else:
+                am = db.get_owner_style_samples()
+                preview = "\n".join(f"- {a}" for a in am[-8:]) if am else "(nenhuma ainda)"
+                c.reply_message(f"Amostras salvas: {len(am)}\nUltimas:\n{preview}\n\nEnvie '3 limpar' para zerar.", message, to=chat_clean)
+        elif opc == "4":
+            with ia_lock:
+                ativos = list(ia_chats_ativos.keys())
+                liberados = sorted(list(ia_grupos_liberados))
+            c.reply_message(
+                f"Chats com .iastart ({len(ativos)}): {', '.join(ativos[:10]) or 'nenhum'}\n"
+                f"Grupos com .iaon ({len(liberados)}): {', '.join(liberados[:10]) or 'nenhum'}",
+                message,
+                to=chat_clean,
+            )
+        elif opc == "5":
+            if not is_group:
+                c.reply_message("Entre em um grupo para alternar .iaon.", message, to=chat_clean)
+            else:
+                with ia_lock:
+                    if chat.User in ia_grupos_liberados:
+                        ia_grupos_liberados.discard(chat.User)
+                        estado = False
+                    else:
+                        ia_grupos_liberados.add(chat.User)
+                        estado = True
+                db.set_ia_allowed_group(chat.User, estado)
+                c.reply_message(f"Comando .ia {'liberado' if estado else 'bloqueado'} neste grupo.", message, to=chat_clean)
+        return True
+
+    if sub == "tts":
+        vozes_mapa = {"1": "francisca", "2": "antonio", "3": "thalita", "4": "duarte", "5": "raquel", "6": "google"}
+        if opc in vozes_mapa:
+            db.set_tts_voice(vozes_mapa[opc])
+            c.reply_message(f"Voz padrao do .tts alterada para: {vozes_mapa[opc]}", message, to=chat_clean)
+            return True
+        return False
+
+    if sub == "grupos":
+        if opc == "1":
+            antidelete_grupos_global = not antidelete_grupos_global
+            db.save_antidelete_config(antidelete_grupos_global, antidelete_grupos_ativos)
+            c.reply_message(f"Anti-delete global em grupos: {'Ligado' if antidelete_grupos_global else 'Desligado'}.", message, to=chat_clean)
+        elif opc == "2":
+            if not is_group:
+                c.reply_message("Use dentro de um grupo.", message, to=chat_clean)
+            else:
+                if chat.User in antidelete_grupos_ativos:
+                    antidelete_grupos_ativos.discard(chat.User)
+                    est = False
+                else:
+                    antidelete_grupos_ativos.add(chat.User)
+                    est = True
+                db.save_antidelete_config(antidelete_grupos_global, antidelete_grupos_ativos)
+                c.reply_message(f"Anti-delete neste grupo: {'Ligado' if est else 'Desligado'}.", message, to=chat_clean)
+        elif opc == "3":
+            if not is_group:
+                c.reply_message("Use dentro de um grupo.", message, to=chat_clean)
+            else:
+                with antilink_lock:
+                    if chat.User in antilink_grupos:
+                        antilink_grupos.discard(chat.User)
+                        est = False
+                    else:
+                        antilink_grupos.add(chat.User)
+                        est = True
+                db.set_antilink_group(chat.User, est)
+                c.reply_message(f"Anti-link neste grupo: {'Ligado' if est else 'Desligado'}.", message, to=chat_clean)
+        return True
+
+    if sub == "users":
+        if opc == "1":
+            aut = db.list_authorized()
+            txt = "\n".join(f"- +{u}: {q}" for u, q in aut.items()) if aut else "Nenhum usuario autorizado."
+            c.reply_message(f"Autorizados:\n{txt}", message, to=chat_clean)
+        elif opc == "2":
+            blk = db.list_blocked()
+            txt = "\n".join(f"- +{b}" for b in blk) if blk else "Nenhum bloqueado."
+            c.reply_message(f"Bloqueados:\n{txt}", message, to=chat_clean)
+        elif opc in ["3", "4", "5", "6"]:
+            toks = resto.split()
+            num = re.sub(r"\D", "", toks[0]) if toks else ""
+            if not num:
+                c.reply_message(f"Informe o numero apos {opc} (ex: {opc} 5511999999999).", message, to=chat_clean)
+                return True
+            if opc == "3":
+                qtd = int(toks[1]) if len(toks) > 1 and toks[1].isdigit() else 2
+                db.add_authorization(num, qtd)
+                c.reply_message(f"+{num} autorizado com {qtd} credito(s).", message, to=chat_clean)
+            elif opc == "4":
+                db.remove_authorization(num)
+                c.reply_message(f"Autorizacao de +{num} removida.", message, to=chat_clean)
+            elif opc == "5":
+                db.block_user(num)
+                c.reply_message(f"+{num} bloqueado.", message, to=chat_clean)
+            elif opc == "6":
+                for v in _variantes_br_numero(num):
+                    db.unblock_user(v)
+                c.reply_message(f"+{num} desbloqueado.", message, to=chat_clean)
+        return True
+
+    return False
+
 @client.event(ConnectedEv)
 def on_connected(c: NewClient, _: ConnectedEv):
     global owner_jid, owner_number
@@ -935,6 +1192,9 @@ def on_message(c: NewClient, message: MessageEv):
         ".ttsvoz",
         ".dev",
         ".agy",
+        ".config",
+        ".configurar",
+        ".painel",
         ".pausar",
         ".pause",
         ".despausar",
@@ -2078,6 +2338,16 @@ def on_message(c: NewClient, message: MessageEv):
                 c.reply_message("Anti-link desativado neste grupo.", message, to=chat_clean)
             return
 
+        if texto_lower in [".config", ".configurar", ".painel"]:
+            with config_menu_lock:
+                config_menu_state[chat.User] = {"menu": "main", "expires_at": time.time() + 180}
+            c.reply_message(_render_config_menu("main", chat, is_group), message, to=chat_clean)
+            return
+
+        if texto_mensagem and not texto_lower.startswith("."):
+            if _executar_config_menu(c, message, chat, chat_clean, is_group, texto_mensagem, texto_lower):
+                return
+
     cmds_help = (".comandos", ".ajuda", ".help", ".commands", ".menu")
     if texto_lower in cmds_help or any(texto_lower.startswith(ch + " ") for ch in cmds_help):
         arg_help = texto_lower.split(" ", 1)[1].strip().lstrip(".") if " " in texto_lower else ""
@@ -2118,6 +2388,7 @@ def on_message(c: NewClient, message: MessageEv):
                 "ialista": ".ialista / .iastatus — Lista chats com IA automatica ativa.",
                 "ttsvoz": ".ttsvoz <nome> — Define a voz padrao do .tts (francisca, antonio, thalita, duarte, raquel, google).",
                 "dev": ".dev <instrucao|reset> — Envia instrucao ao agente Antigravity para editar/verificar o projeto. Use '.dev reset' para nova sessao.",
+                "config": ".config / .painel — Abre o menu interativo de configuracoes globais com submenus por numero.",
                 "agy": ".agy <instrucao|reset> — Mesmo que .dev.",
                 "antidelete": ".antidelete / .stopantidelete — Ativa ou desativa monitoramento de mensagens apagadas/editadas no grupo.",
                 "tagall": ".tagall / .todos [tempo] [texto] — Marca todos do grupo. No privado, use '.tagall' para listar grupos e '.tagall <numero> [texto]' para enviar sem aparecer no grupo.",
@@ -2192,6 +2463,7 @@ def on_message(c: NewClient, message: MessageEv):
                 "- .pause / .pausar : pausa o bot para todos os outros usuarios",
                 "- .resume / .despausar / .continuar : retoma o bot normalmente",
                 "- .dev <instrucao|reset> : chama o agente Antigravity no projeto",
+                "- .config / .painel : abre o menu interativo de configuracoes globais",
                 "- .restart / .reiniciar : reinicia mantendo a sessao",
                 "- .shutdown / .stop / .desligar / .encerrar : desliga e apaga a sessao",
                 "",
