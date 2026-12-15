@@ -1237,16 +1237,6 @@ def on_message(c: NewClient, message: MessageEv):
             if hist_key is not None:
                 chat_recent_messages[hist_key].append(linha_hist)
 
-    if (
-        is_from_me
-        and texto_mensagem
-        and not texto_lower.startswith(".")
-        and "http" not in texto_lower
-        and not texto_mensagem.startswith(("Mensagem apagada", "Mensagem editada", "Lembrete:", "[Anti-Delete]", "[Anti-Edit]"))
-        and 4 <= len(texto_mensagem) <= 180
-    ):
-        db.add_owner_style_sample(texto_mensagem)
-
     ia_key_match, _ = _obter_cfg_ia(chaves_chat_ia)
     remetente_bloqueado = False
     if not is_from_me and (texto_lower.startswith(".") or bool(GATILHOS) or (ia_key_match is not None)):
@@ -1302,6 +1292,12 @@ def on_message(c: NewClient, message: MessageEv):
         if texto_mensagem and not texto_lower.startswith("."):
             if _executar_config_menu(c, message, chat, chat_clean, is_group, texto_mensagem, texto_lower):
                 return
+            if (
+                "http" not in texto_lower
+                and not texto_mensagem.startswith(("Mensagem apagada", "Mensagem editada", "Lembrete:", "[Anti-Delete]", "[Anti-Edit]"))
+                and 4 <= len(texto_mensagem) <= 180
+            ):
+                db.add_owner_style_sample(texto_mensagem)
 
         if texto_lower == ".antidelete":
             if is_group:
