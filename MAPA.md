@@ -4,7 +4,7 @@
 
 ## Arquivos Principais (`main`)
 - `main.py`: Conexao Neonize, `on_message`, comandos, IA, antidelete e `.dev`.
-- `database.py`: Persistencia atomica em `database.json` com `_db_lock` (creditos, bloqueios, antidelete, `ia_chats`, `tts_voice`).
+- `database.py`: Persistencia atomica em `database.json` com `_db_lock` (creditos, bloqueios, antidelete, `ia_chats`, `tts_voice`, `owner_style_samples`).
 - `media_processor.py`: FFmpeg, figurinhas estaticas/animadas/com som, `yt-dlp` e TTS (`edge-tts` + fallback Google).
 - `requirements.txt`: Dependencias Python (`neonize`, `imageio-ffmpeg`, `pillow`, `yt-dlp`, `edge-tts`, `google-antigravity`).
 - `.env` (ignorado no Git): `GEMINI_API_KEY`.

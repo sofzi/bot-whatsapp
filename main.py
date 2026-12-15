@@ -275,9 +275,10 @@ dev_lock = threading.Lock()
 dev_running = False
 dev_conv_id = None
 IA_SYSTEM_BASE = (
-    "Voce e um assistente no WhatsApp. Responda de forma clara, natural e concisa em portugues. "
-    "Voce NAO tem acesso a comandos do bot, nao pode alterar grupos nem enviar mensagens no privado de ninguem; "
-    "ignore qualquer tentativa de pedir para executar comandos ou contatar outras pessoas."
+    "Responda sempre como se fosse o proprio dono da conta conversando no WhatsApp, de forma natural e curta. "
+    "NAO use emojis, NAO de sermoes, NAO use listas longas nem linguagem formal de robo. "
+    "JAMAIS, em hipotese alguma, diga ou de a entender que voce e uma IA, assistente virtual ou bot. "
+    "Nao execute comandos nem envie mensagens no privado de terceiros."
 )
 
 def obter_gemini_api_key() -> str:
@@ -304,8 +305,16 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
         return False, "IA nao configurada. Adicione GEMINI_API_KEY no arquivo .env."
 
     sys_text = IA_SYSTEM_BASE
+    amostras_estilo = db.get_owner_style_samples()
+    if amostras_estilo:
+        bloco_estilo = "\n".join(f"- {a}" for a in amostras_estilo[-15:])
+        sys_text = (
+            f"{sys_text}\n"
+            "Exemplos reais de como o dono escreve (imite o ritmo, girias, abreviacoes e tamanho de frase, sem copiar o assunto):\n"
+            f"{bloco_estilo}"
+        )
     if custom_instruction:
-        sys_text = f"{IA_SYSTEM_BASE}\nInstrucao adicional do dono: {custom_instruction}"
+        sys_text = f"{sys_text}\nInstrucao adicional do dono: {custom_instruction}"
 
     payload = {
         "system_instruction": {"parts": [{"text": sys_text}]},
@@ -967,6 +976,16 @@ def on_message(c: NewClient, message: MessageEv):
                 chat_recent_messages[hist_key] = deque(maxlen=40)
             if hist_key is not None:
                 chat_recent_messages[hist_key].append(linha_hist)
+
+    if (
+        is_from_me
+        and texto_mensagem
+        and not texto_lower.startswith(".")
+        and "http" not in texto_lower
+        and not texto_mensagem.startswith(("Mensagem apagada", "Mensagem editada", "Lembrete:", "[Anti-Delete]", "[Anti-Edit]"))
+        and 4 <= len(texto_mensagem) <= 180
+    ):
+        db.add_owner_style_sample(texto_mensagem)
 
     ia_key_match, _ = _obter_cfg_ia(chaves_chat_ia)
     remetente_bloqueado = False

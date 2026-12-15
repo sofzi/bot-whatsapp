@@ -314,3 +314,29 @@ def set_tts_voice(voice: str):
         db = _load_db_unlocked()
         db["tts_voice"] = (voice or "francisca").strip().lower()
         _save_db_unlocked(db)
+
+def get_owner_style_samples() -> list:
+    db = load_db()
+    samples = db.get("owner_style_samples", [])
+    return [str(s) for s in samples if s] if isinstance(samples, list) else []
+
+def add_owner_style_sample(text: str, max_samples: int = 20):
+    limpo = " ".join((text or "").split()).strip()
+    if len(limpo) < 4 or len(limpo) > 180:
+        return
+    with _db_lock:
+        db = _load_db_unlocked()
+        samples = db.get("owner_style_samples", [])
+        if not isinstance(samples, list):
+            samples = []
+        if limpo in samples:
+            samples.remove(limpo)
+        samples.append(limpo)
+        db["owner_style_samples"] = samples[-max_samples:]
+        _save_db_unlocked(db)
+
+def clear_owner_style_samples():
+    with _db_lock:
+        db = _load_db_unlocked()
+        db["owner_style_samples"] = []
+        _save_db_unlocked(db)
