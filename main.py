@@ -1429,6 +1429,7 @@ def on_message(c: NewClient, message: MessageEv):
                             system_instructions=(
                                 "Voce e o assistente de desenvolvimento do bot WhatsApp em Python neste workspace "
                                 "(arquivos principais: main.py, database.py, media_processor.py). "
+                                "Consulte MAPA.md para localizar funcoes/comandos rapidamente e 'git log -n 10 --oneline' para ver mudancas recentes. "
                                 "Nao procure package.json, pom.xml ou arquivos de outras linguagens. "
                                 "Responda de forma clara e concisa em portugues. "
                                 "Sempre valide alteracoes Python com 'python -m py_compile'. "
