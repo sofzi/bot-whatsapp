@@ -130,7 +130,7 @@ def convert_sticker_to_media(input_webp_path: str, output_png_path: str, output_
                 "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                 output_mp4_path
             ]
-            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         finally:
             for f in os.listdir(frames_dir):
                 try:

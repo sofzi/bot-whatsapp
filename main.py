@@ -3308,6 +3308,7 @@ def on_message(c: NewClient, message: MessageEv):
         out_png = os.path.join(TEMP_DIR, f"toimg_out_{msg_id}.png")
         out_mp4 = os.path.join(TEMP_DIR, f"toimg_out_{msg_id}.mp4")
         out_final_mp4 = os.path.join(TEMP_DIR, f"toimg_final_{msg_id}.mp4")
+        dest_toimg = owner_jid if (is_from_me and not is_group and chat.Server == "lid" and chat.User == sender.User and owner_jid) else chat_clean
 
         try:
             c.download_any(quoted_msg, in_webp)
@@ -3317,15 +3318,15 @@ def on_message(c: NewClient, message: MessageEv):
                     c.download_any(wa_pb.Message(audioMessage=audio_msg_obj), in_ogg)
                     src_media = out_png if kind == "image" else out_mp4
                     if os.path.exists(in_ogg) and mp.merge_media_with_audio(src_media, in_ogg, out_final_mp4, is_image=(kind == "image")):
-                        c.send_video(chat_clean, out_final_mp4)
+                        c.send_video(dest_toimg, out_final_mp4)
                         return
                 except Exception as err_aud:
                     print(f"Erro ao juntar audio no .toimg: {err_aud}")
 
             if ok and kind == "image":
-                c.send_image(chat_clean, out_png)
+                c.send_image(dest_toimg, out_png)
             elif ok and kind == "video":
-                c.send_video(chat_clean, out_mp4)
+                c.send_video(dest_toimg, out_mp4)
             else:
                 if credito_reservado:
                     db.refund_credit(credito_reservado)
@@ -3516,9 +3517,9 @@ def on_message(c: NewClient, message: MessageEv):
         }
 
     if len(message_cache) > 1000:
-        oldest_key = next(iter(message_cache))
-        old_data = message_cache.pop(oldest_key)
-        if old_data.get("media_path") and os.path.exists(old_data["media_path"]):
+        oldest_key = next(iter(list(message_cache.keys())), None)
+        old_data = message_cache.pop(oldest_key, None) if oldest_key else None
+        if old_data and old_data.get("media_path") and os.path.exists(old_data["media_path"]):
             try:
                 os.remove(old_data["media_path"])
             except Exception:
