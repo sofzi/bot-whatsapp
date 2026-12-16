@@ -241,6 +241,7 @@ TEMP_DIR = "temp"
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 message_cache = {}
+msg_cache_lock = threading.Lock()
 
 active_reminders = {}
 reminders_lock = threading.Lock()
@@ -763,12 +764,13 @@ def limpar_cache_grupos_periodicamente():
             time.sleep(600)
         primeiro = False
         agora = time.time()
-        chaves_expiradas = [
-            k for k, v in list(message_cache.items())
-            if v.get("is_group") and (agora - v.get("created_at", agora)) >= limite_segundos
-        ]
-        for k in chaves_expiradas:
-            item = message_cache.pop(k, None)
+        with msg_cache_lock:
+            chaves_expiradas = [
+                k for k, v in message_cache.items()
+                if v.get("is_group") and (agora - v.get("created_at", agora)) >= limite_segundos
+            ]
+            removidos_temp = [message_cache.pop(k, None) for k in chaves_expiradas]
+        for item in removidos_temp:
             if item and item.get("media_path") and os.path.exists(item["media_path"]):
                 try:
                     os.remove(item["media_path"])
@@ -888,7 +890,9 @@ def _listar_grupos_config(c: NewClient) -> list[tuple[str, str, bool]]:
     try:
         joined = _obter_joined_groups_cache(c)
         ultimas_atividades = {}
-        for item in message_cache.values():
+        with msg_cache_lock:
+            cache_vals = list(message_cache.values())
+        for item in cache_vals:
             if item.get("is_group"):
                 cname = item.get("chat_name", "")
                 ts = item.get("created_at", 0)
@@ -924,7 +928,9 @@ def _nome_legivel_chat(c: NewClient, cid: str) -> str:
                 return f"Grupo {g_info.GroupName.Name}"
         except Exception:
             pass
-    for item in reversed(list(message_cache.values())):
+    with msg_cache_lock:
+        cache_vals = list(message_cache.values())
+    for item in reversed(cache_vals):
         if item.get("sender_number") == cid and item.get("pushname"):
             return f"{item['pushname']} (+{cid})"
     return f"+{cid}"
@@ -1105,8 +1111,10 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
                 to=chat_clean,
             )
         elif opc == "3":
-            for k in list(message_cache.keys()):
-                item = message_cache.pop(k, None)
+            with msg_cache_lock:
+                itens_limpar = list(message_cache.values())
+                message_cache.clear()
+            for item in itens_limpar:
                 if item and item.get("media_path") and os.path.exists(item["media_path"]):
                     try:
                         os.remove(item["media_path"])
@@ -1383,6 +1391,8 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
     )
 
     raw_msg = desempacotar_mensagem(message.Message)
+    if not raw_msg:
+        return
 
     monitorar_conversa = (not is_group) or antidelete_grupos_global or (chat.User in antidelete_grupos_ativos)
 
@@ -3650,25 +3660,28 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
     pushname = msg_info.Pushname or ""
 
     if texto_mensagem or salved_media:
-        message_cache[msg_id] = {
-            "sender_number": sender_number,
-            "pushname": pushname,
-            "chat_name": chat_label,
-            "is_group": is_group,
-            "created_at": time.time(),
-            "text": texto_mensagem,
-            "media_path": salved_media,
-            "time": horario_atual
-        }
+        with msg_cache_lock:
+            message_cache[msg_id] = {
+                "sender_number": sender_number,
+                "pushname": pushname,
+                "chat_name": chat_label,
+                "is_group": is_group,
+                "created_at": time.time(),
+                "text": texto_mensagem,
+                "media_path": salved_media,
+                "time": horario_atual
+            }
 
-    if len(message_cache) > 1000:
-        oldest_key = next(iter(list(message_cache.keys())), None)
-        old_data = message_cache.pop(oldest_key, None) if oldest_key else None
-        if old_data and old_data.get("media_path") and os.path.exists(old_data["media_path"]):
-            try:
-                os.remove(old_data["media_path"])
-            except Exception:
-                pass
+    old_data = None
+    with msg_cache_lock:
+        if len(message_cache) > 1000:
+            oldest_key = next(iter(message_cache), None)
+            old_data = message_cache.pop(oldest_key, None) if oldest_key else None
+    if old_data and old_data.get("media_path") and os.path.exists(old_data["media_path"]):
+        try:
+            os.remove(old_data["media_path"])
+        except Exception:
+            pass
 
 if __name__ == "__main__":
     print("Iniciando bot. Escaneie o QR Code caso solicitado.")
