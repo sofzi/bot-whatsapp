@@ -743,9 +743,12 @@ def _listar_recentes_dono(c: NewClient, somente_grupos: bool = False) -> list[tu
         vistos.add(cid)
     if not somente_grupos:
         with ia_lock:
-            ativos_ids = list(ia_chats_ativos.keys())
-        for cid in ativos_ids:
+            ativos_snapshot = dict(ia_chats_ativos)
+        for cid, cfg in ativos_snapshot.items():
             if cid in vistos:
+                continue
+            aliases = set(cfg.get("aliases", [])) if isinstance(cfg, dict) else set()
+            if aliases & vistos:
                 continue
             is_grp = ("-" in cid) or (len(cid) >= 16 and not cid.startswith("7"))
             try:
@@ -755,6 +758,7 @@ def _listar_recentes_dono(c: NewClient, somente_grupos: bool = False) -> list[tu
                 is_grp = "-" in cid
             lista.append((cid, _nome_legivel_chat(c, cid), is_grp))
             vistos.add(cid)
+            vistos.update(aliases)
     config_grupos_cache = lista
     return lista
 
@@ -1870,10 +1874,10 @@ def on_message(c: NewClient, message: MessageEv):
 
             with ia_lock:
                 for ck in chaves_salvar:
-                    ia_chats_ativos[ck] = {"instruction": instrucao, "target": alvo_ia}
+                    ia_chats_ativos[ck] = {"instruction": instrucao, "target": alvo_ia, "aliases": chaves_salvar}
                     ia_chat_history[ck] = deque(maxlen=12)
             for ck in chaves_salvar:
-                db.set_ia_chat(ck, instrucao, alvo_ia)
+                db.set_ia_chat(ck, instrucao, alvo_ia, aliases=chaves_salvar)
 
             if num_remoto:
                 msg_ok = f"IA automatica ativada remotamente para +{num_remoto}."

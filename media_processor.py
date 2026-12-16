@@ -13,7 +13,7 @@ FFMPEG_BIN = imageio_ffmpeg.get_ffmpeg_exe()
 def get_media_duration(input_path: str, default: float = 5.0) -> float:
     try:
         import re
-        probe = subprocess.run([FFMPEG_BIN, "-i", input_path], capture_output=True, text=True, errors="ignore")
+        probe = subprocess.run([FFMPEG_BIN, "-i", input_path], capture_output=True, text=True, errors="ignore", timeout=20)
         m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stderr or "")
         if m:
             return float(m.group(1)) * 3600 + float(m.group(2)) * 60 + float(m.group(3))
@@ -64,7 +64,7 @@ def convert_video_to_sticker(input_path: str, output_webp_path: str, max_duratio
                 "-an",
                 output_webp_path
             ]
-            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
             if result.returncode == 0 and os.path.exists(output_webp_path):
                 if os.path.getsize(output_webp_path) <= 495_000:
                     return True
@@ -93,7 +93,7 @@ def convert_image_to_sticker(input_path: str, output_webp_path: str, crop: bool 
             "-vframes", "1",
             output_webp_path
         ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
         return result.returncode == 0 and os.path.exists(output_webp_path)
     except Exception as e:
         print(f"Erro ao converter imagem em sticker: {e}")
@@ -161,12 +161,12 @@ def extract_audio(input_path: str, output_audio_path: str, max_duration: int = 1
             "-b:a", "64k",
             output_audio_path
         ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
         if result.returncode != 0 or not os.path.exists(output_audio_path) or os.path.getsize(output_audio_path) == 0:
             return False, 0
 
         dur = max_duration
-        probe = subprocess.run([FFMPEG_BIN, "-i", output_audio_path], capture_output=True, text=True, errors="ignore")
+        probe = subprocess.run([FFMPEG_BIN, "-i", output_audio_path], capture_output=True, text=True, errors="ignore", timeout=20)
         import re
         m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", probe.stderr or "")
         if m:
@@ -326,7 +326,7 @@ def extract_mp3_from_video(input_video_path: str, output_mp3_path: str, max_dura
             "-b:a", "192k",
             output_mp3_path,
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
         return res.returncode == 0 and os.path.exists(output_mp3_path) and os.path.getsize(output_mp3_path) > 0
     except Exception as e:
         print(f"Erro ao extrair MP3 do video: {e}")
@@ -439,7 +439,7 @@ def gerar_tts_ogg(texto: str, output_ogg_path: str, voice: str = "francisca", la
             "-b:a", "64k",
             output_ogg_path,
         ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
         return res.returncode == 0 and os.path.exists(output_ogg_path) and os.path.getsize(output_ogg_path) > 0
     except Exception as e:
         print(f"Erro ao gerar TTS: {e}")
@@ -474,7 +474,7 @@ def merge_media_with_audio(media_path: str, audio_path: str, output_mp4_path: st
                 "-shortest", "-movflags", "+faststart",
                 output_mp4_path,
             ]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
         return res.returncode == 0 and os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0
     except Exception as e:
         print(f"Erro ao juntar midia com audio: {e}")

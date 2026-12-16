@@ -209,18 +209,22 @@ def get_ia_chats() -> dict:
             normalizado[cid] = {
                 "instruction": val.get("instruction", ""),
                 "target": val.get("target", ""),
+                "aliases": [str(a) for a in val.get("aliases", []) if a] if isinstance(val.get("aliases"), list) else [],
             }
         else:
-            normalizado[cid] = {"instruction": str(val or ""), "target": ""}
+            normalizado[cid] = {"instruction": str(val or ""), "target": "", "aliases": []}
     return normalizado
 
-def set_ia_chat(chat_id: str, instruction: str = "", target: str = ""):
+def set_ia_chat(chat_id: str, instruction: str = "", target: str = "", aliases: list = None):
     with _db_lock:
         db = _load_db_unlocked()
         chats = db.get("ia_chats", {})
         if not isinstance(chats, dict):
             chats = {}
-        chats[chat_id] = {"instruction": instruction, "target": target}
+        entry = {"instruction": instruction, "target": target}
+        if aliases:
+            entry["aliases"] = [str(a) for a in aliases if a]
+        chats[chat_id] = entry
         db["ia_chats"] = chats
         _save_db_unlocked(db)
 
