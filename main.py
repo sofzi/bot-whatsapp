@@ -296,7 +296,7 @@ def _obter_nome_grupo_cache(c: NewClient, chat) -> str:
             return entry[0]
     nome = ""
     try:
-        g_info = c.get_group_info(chat)
+        g_info = _obter_group_info_cache(c, chat)
         if g_info and g_info.GroupName and g_info.GroupName.Name:
             nome = g_info.GroupName.Name
     except Exception:
@@ -632,7 +632,9 @@ def eh_admin_do_grupo(c: NewClient, chat, sender_number: str, sender_user: str) 
         if cached and (agora - cached[1]) < 120:
             return bool(alvos & cached[0])
     try:
-        g_info = c.get_group_info(chat)
+        g_info = _obter_group_info_cache(c, chat)
+        if not g_info:
+            return False
         admins_ids = set()
         for p in g_info.Participants:
             if p.IsAdmin or p.IsSuperAdmin:
