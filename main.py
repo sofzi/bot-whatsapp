@@ -332,7 +332,14 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
         for c_item in contents
     )
     req_timeout = 25 if tem_midia else 12
-    modelos = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.8-flash"]
+    modelos = [
+        "gemini-flash-lite-latest",
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash",
+    ]
     ultimo_codigo = 0
     for modelo in modelos:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={api_key}"
@@ -372,6 +379,8 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
 
     if ultimo_codigo == 429:
         return False, "Limite da IA atingido no momento, tente novamente em alguns segundos."
+    if ultimo_codigo == 503:
+        return False, "Servidores do Gemini sobrecarregados no momento (503), tente novamente em instantes."
     return False, "Erro ao consultar a IA no momento."
 
 antidelete_grupos_global, antidelete_grupos_ativos = db.get_antidelete_config()
