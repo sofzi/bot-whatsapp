@@ -2564,10 +2564,30 @@ def on_message(c: NewClient, message: MessageEv):
             with history_lock:
                 historico = list(group_msg_history.get(chat.User, []))
 
+            alvo_ids_resolvidos = _variantes_br_numero(alvo_num) | {alvo_num}
+            if stanza_citada and stanza_citada in message_cache:
+                alvo_ids_resolvidos.add(message_cache[stanza_citada]["sender_number"])
+            try:
+                g_info_clr = c.get_group_info(chat)
+                for p in (getattr(g_info_clr, "Participants", None) or []):
+                    ids_p = {
+                        getattr(p.JID, "User", ""),
+                        getattr(p.LID, "User", ""),
+                        getattr(p.PhoneNumber, "User", ""),
+                    }
+                    ids_p.discard("")
+                    if alvo_ids_resolvidos & ids_p:
+                        alvo_ids_resolvidos.update(ids_p)
+                        for x in list(ids_p):
+                            alvo_ids_resolvidos.update(_variantes_br_numero(x))
+                        break
+            except Exception:
+                pass
+
             para_apagar = []
             for item in reversed(historico):
                 mid, s_jid, s_num, s_usr = item
-                if alvo_num in {s_num, s_usr} or alvo_corresponde_ids(c, chat, alvo_num, {s_num, s_usr}):
+                if (s_num and s_num in alvo_ids_resolvidos) or (s_usr and s_usr in alvo_ids_resolvidos):
                     para_apagar.append((mid, s_jid))
 
             if not para_apagar:
@@ -2581,7 +2601,7 @@ def on_message(c: NewClient, message: MessageEv):
                     c.revoke_message(chat, s_jid, mid)
                     apagadas += 1
                     ids_apagados.add(mid)
-                    time.sleep(0.15)
+                    time.sleep(0.05)
                 except Exception as err:
                     print(f"[Clear] Erro ao apagar mensagem {mid}: {err}")
 
