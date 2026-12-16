@@ -27,15 +27,16 @@ def convert_video_to_sticker(input_path: str, output_webp_path: str, max_duratio
     dur = min(float(max_duration), get_media_duration(input_path, default=float(max_duration)))
 
     todos_degraus = [
-        (15, 50, 512),
-        (12, 40, 448),
-        (10, 30, 384),
-        (8, 22, 320),
-        (6, 15, 256),
+        (15, 75, 512),
+        (12, 62, 512),
+        (10, 52, 512),
+        (10, 42, 448),
+        (8, 35, 384),
+        (8, 25, 320),
     ]
-    if dur <= 4.0:
+    if dur <= 5.0:
         degraus = todos_degraus
-    elif dur <= 7.0:
+    elif dur <= 8.0:
         degraus = todos_degraus[1:]
     else:
         degraus = todos_degraus[2:]
@@ -44,13 +45,13 @@ def convert_video_to_sticker(input_path: str, output_webp_path: str, max_duratio
         for fps, q, detail in degraus:
             if crop:
                 vf = (
-                    f"fps={fps},scale={detail}:{detail}:force_original_aspect_ratio=increase:flags=bilinear,"
-                    f"crop={detail}:{detail},scale=512:512:flags=bilinear,setsar=1"
+                    f"fps={fps},scale={detail}:{detail}:force_original_aspect_ratio=increase:flags=lanczos,"
+                    f"crop={detail}:{detail},scale=512:512:flags=lanczos,setsar=1"
                 )
             else:
                 vf = (
-                    f"fps={fps},scale={detail}:{detail}:force_original_aspect_ratio=decrease:flags=bilinear,"
-                    f"format=rgba,pad={detail}:{detail}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,scale=512:512:flags=bilinear,setsar=1,format=yuva420p"
+                    f"fps={fps},scale={detail}:{detail}:force_original_aspect_ratio=decrease:flags=lanczos,"
+                    f"format=rgba,pad={detail}:{detail}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,scale=512:512:flags=lanczos,setsar=1,format=yuva420p"
                 )
             cmd = [
                 FFMPEG_BIN,
@@ -62,7 +63,7 @@ def convert_video_to_sticker(input_path: str, output_webp_path: str, max_duratio
                 "-loop", "0",
                 "-preset", "picture",
                 "-q:v", str(q),
-                "-compression_level", "2",
+                "-compression_level", "4",
                 "-an",
                 output_webp_path
             ]
@@ -93,6 +94,7 @@ def convert_image_to_sticker(input_path: str, output_webp_path: str, crop: bool 
             "-i", input_path,
             "-vf", "scale=512:512:force_original_aspect_ratio=increase:flags=lanczos,crop=512:512,setsar=1",
             "-vframes", "1",
+            "-q:v", "92",
             output_webp_path
         ]
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
