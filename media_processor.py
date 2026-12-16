@@ -1,6 +1,8 @@
 import os
 import glob
 import json
+import socket
+import ipaddress
 import subprocess
 import urllib.parse
 import urllib.request
@@ -177,6 +179,50 @@ def extract_audio(input_path: str, output_audio_path: str, max_duration: int = 1
         print(f"Erro ao extrair audio: {e}")
         return False, 0
 
+def _host_seguro(host: str) -> bool:
+    h = (host or "").strip().lower()
+    if not h or h in {"localhost", "127.0.0.1", "0.0.0.0", "::1"} or h.endswith(".local"):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(h)
+        return not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast)
+    except ValueError:
+        try:
+            for res in socket.getaddrinfo(h, None):
+                ip_obj = ipaddress.ip_address(res[4][0].split("%")[0])
+                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved or ip_obj.is_multicast:
+                    return False
+        except Exception:
+            pass
+    return True
+
+def _validar_url_sem_redirect_interno(url: str) -> bool:
+    class _NoRedir(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(_NoRedir)
+    cur = url
+    for _ in range(5):
+        parsed = urllib.parse.urlparse(cur)
+        if parsed.scheme not in ("http", "https") or not _host_seguro(parsed.hostname or ""):
+            return False
+        req = urllib.request.Request(cur, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+        try:
+            with opener.open(req, timeout=3):
+                return True
+        except urllib.error.HTTPError as e:
+            if e.code in (301, 302, 303, 307, 308):
+                loc = e.headers.get("Location")
+                if not loc:
+                    return True
+                cur = urllib.parse.urljoin(cur, loc)
+                continue
+            return True
+        except Exception:
+            return True
+    return True
+
 def _ytdlp_baixar_com_limite(alvo: str, ydl_opts: dict, max_filesize_mb: int, max_duration_sec: int) -> str:
     limite_bytes = max_filesize_mb * 1024 * 1024
     try:
@@ -255,6 +301,8 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
 
 def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int = 100, max_duration_sec: int = 600) -> tuple[bool, str]:
     try:
+        if not _validar_url_sem_redirect_interno(url):
+            return False, "erro"
         base_sem_ext = os.path.splitext(output_mp4_path)[0]
         for antigo in glob.glob(base_sem_ext + ".*"):
             try:
@@ -350,6 +398,8 @@ def download_social_audio(url: str, output_mp3_path: str, max_filesize_mb: int =
             if not nome_musica:
                 return False, "erro"
             alvo = f"ytsearch1:{nome_musica}"
+        elif not _validar_url_sem_redirect_interno(url):
+            return False, "erro"
 
         base_no_ext = output_mp3_path[:-4] if output_mp3_path.lower().endswith(".mp3") else output_mp3_path
         ydl_opts = {
