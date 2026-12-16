@@ -3288,8 +3288,9 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
                     c.reply_message("Nao foi possivel obter o video.", message, to=chat_clean)
                 return
 
+            fut_aud = _msg_executor.submit(mp.extract_audio, input_video, output_audio, 10)
             sticker_ok = mp.convert_video_to_sticker(input_video, output_webp, max_duration=10)
-            audio_ok, audio_dur = mp.extract_audio(input_video, output_audio, max_duration=10)
+            audio_ok, audio_dur = fut_aud.result()
 
             if sticker_ok:
                 nome_meta = f"+{owner_number}" if owner_number else "audiosticker"
