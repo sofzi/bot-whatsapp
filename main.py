@@ -864,11 +864,29 @@ def _listar_recentes_dono(c: NewClient, somente_grupos: bool = False) -> list[tu
     config_grupos_cache = lista
     return lista
 
+_joined_groups_cache = (None, 0.0)
+_joined_groups_lock = threading.Lock()
+
+def _obter_joined_groups_cache(c: NewClient, ttl: int = 180) -> list:
+    global _joined_groups_cache
+    agora = time.time()
+    with _joined_groups_lock:
+        lista_c, ts_c = _joined_groups_cache
+        if lista_c is not None and (agora - ts_c) < ttl:
+            return lista_c
+    try:
+        joined = c.get_joined_groups() or []
+        with _joined_groups_lock:
+            _joined_groups_cache = (joined, agora)
+        return joined
+    except Exception:
+        return _joined_groups_cache[0] or []
+
 def _listar_grupos_config(c: NewClient) -> list[tuple[str, str, bool]]:
     global config_grupos_cache
     grupos = []
     try:
-        joined = c.get_joined_groups() or []
+        joined = _obter_joined_groups_cache(c)
         ultimas_atividades = {}
         for item in message_cache.values():
             if item.get("is_group"):
@@ -1835,7 +1853,7 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
             try:
                 if not is_group:
                     if not resto or resto.lower() in ["grupos", "groups", "list", "lista"]:
-                        grupos = c.get_joined_groups() or []
+                        grupos = _obter_joined_groups_cache(c)
                         tagall_grupos_cache.clear()
                         for g in grupos:
                             nome_g = getattr(getattr(g, "GroupName", None), "Name", "") or g.JID.User
@@ -1851,7 +1869,7 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
                         return
 
                     if not tagall_grupos_cache:
-                        for g in (c.get_joined_groups() or []):
+                        for g in _obter_joined_groups_cache(c):
                             nome_g = getattr(getattr(g, "GroupName", None), "Name", "") or g.JID.User
                             tagall_grupos_cache.append((g.JID, nome_g, g))
 
