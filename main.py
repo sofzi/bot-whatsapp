@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 RESTART_EXIT_CODE = 42
@@ -277,6 +278,30 @@ dev_conv_id = None
 config_menu_state = {}
 config_menu_lock = threading.Lock()
 config_grupos_cache = []
+_group_name_cache = {}
+_group_name_lock = threading.Lock()
+_msg_executor = ThreadPoolExecutor(max_workers=8)
+
+def _obter_nome_grupo_cache(c: NewClient, chat) -> str:
+    gid = getattr(chat, "User", "") or ""
+    if not gid:
+        return ""
+    agora = time.time()
+    with _group_name_lock:
+        entry = _group_name_cache.get(gid)
+        if entry and (agora - entry[1]) < 1800:
+            return entry[0]
+    nome = ""
+    try:
+        g_info = c.get_group_info(chat)
+        if g_info and g_info.GroupName and g_info.GroupName.Name:
+            nome = g_info.GroupName.Name
+    except Exception:
+        pass
+    if nome:
+        with _group_name_lock:
+            _group_name_cache[gid] = (nome, agora)
+    return nome
 IA_SYSTEM_BASE = (
     "Responda sempre como se fosse o proprio dono da conta conversando no WhatsApp, de forma natural e curta. "
     "NAO use emojis, NAO de sermoes, NAO use listas longas nem linguagem formal de robo. "
@@ -694,6 +719,17 @@ def limpar_cache_grupos_periodicamente():
                     pass
         if chaves_expiradas:
             print(f"[Limpeza automatica] {len(chaves_expiradas)} mensagem(ns) de grupo com mais de 12h removida(s) do cache.")
+        try:
+            if os.path.exists(TEMP_DIR):
+                for fname in os.listdir(TEMP_DIR):
+                    fpath = os.path.join(TEMP_DIR, fname)
+                    if os.path.isfile(fpath) and (agora - os.path.getmtime(fpath)) >= limite_segundos:
+                        try:
+                            os.remove(fpath)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
         corte = agora - 3600
         with ia_lock:
             for d in (ia_user_cooldown, ia_auto_cooldown):
@@ -1240,6 +1276,15 @@ def on_connected(c: NewClient, _: ConnectedEv):
 
 @client.event(MessageEv)
 def on_message(c: NewClient, message: MessageEv):
+    _msg_executor.submit(_processar_mensagem_seguro, c, message)
+
+def _processar_mensagem_seguro(c: NewClient, message: MessageEv):
+    try:
+        _processar_mensagem(c, message)
+    except Exception as err:
+        print(f"[on_message] Erro inesperado: {err}")
+
+def _processar_mensagem(c: NewClient, message: MessageEv):
     global owner_jid, owner_number, antidelete_grupos_global, bot_pausado
 
     msg_info = message.Info
@@ -1543,13 +1588,7 @@ def on_message(c: NewClient, message: MessageEv):
         )
         if not eh_proprio_chat and chat.User:
             if is_group:
-                nome_rec = chat.User
-                try:
-                    g_inf_rec = c.get_group_info(chat)
-                    if g_inf_rec and g_inf_rec.GroupName and g_inf_rec.GroupName.Name:
-                        nome_rec = g_inf_rec.GroupName.Name
-                except Exception:
-                    pass
+                nome_rec = _obter_nome_grupo_cache(c, chat) or chat.User
                 db.record_owner_recent_chat(chat.User, nome_rec, True)
             else:
                 id_priv_rec = (src.RecipientAlt.User if has_field(src, "RecipientAlt") and src.RecipientAlt.User else chat.User)
@@ -3497,13 +3536,8 @@ def on_message(c: NewClient, message: MessageEv):
 
     chat_label = f"Privado (+{sender_number})"
     if is_group:
-        chat_label = f"Grupo ({chat.User})"
-        try:
-            g_info = c.get_group_info(chat)
-            if g_info and g_info.GroupName and g_info.GroupName.Name:
-                chat_label = f"Grupo {g_info.GroupName.Name}"
-        except Exception:
-            pass
+        nome_grp_lbl = _obter_nome_grupo_cache(c, chat)
+        chat_label = f"Grupo {nome_grp_lbl}" if nome_grp_lbl else f"Grupo ({chat.User})"
 
     if texto_mensagem:
         print(f"[Mensagem] De +{sender_number} em {chat_label}: {texto_mensagem[:50]}")
