@@ -74,14 +74,17 @@ class Logger(object):
         self.log = open("bot.log", "a", encoding="utf-8")
 
     def write(self, message):
+        precisa_flush = "\n" in message
         try:
             self.terminal.write(message)
-            self.terminal.flush()
+            if precisa_flush:
+                self.terminal.flush()
         except Exception:
             pass
         try:
             self.log.write(message)
-            self.log.flush()
+            if precisa_flush:
+                self.log.flush()
         except Exception:
             pass
 
@@ -327,6 +330,9 @@ def obter_gemini_api_key() -> str:
             pass
     return ""
 
+_gemini_cooldown = {}
+_gemini_cd_lock = threading.Lock()
+
 def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, str]:
     api_key = obter_gemini_api_key()
     if not api_key:
@@ -357,7 +363,7 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
         for c_item in contents
     )
     req_timeout = 18 if tem_midia else 7
-    modelos = [
+    modelos_base = [
         "gemini-flash-lite-latest",
         "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
@@ -365,6 +371,11 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
         "gemini-3.5-flash",
         "gemini-2.5-flash",
     ]
+    agora_cd = time.time()
+    with _gemini_cd_lock:
+        saudaveis = [m for m in modelos_base if _gemini_cooldown.get(m, 0) <= agora_cd]
+        em_cd = [m for m in modelos_base if _gemini_cooldown.get(m, 0) > agora_cd]
+    modelos = saudaveis + em_cd
     ultimo_codigo = 0
     for modelo in modelos:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={api_key}"
@@ -386,6 +397,8 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
                 return False, "Nao consegui gerar uma resposta para isso."
             if len(texto) > 1500:
                 texto = texto[:1497] + "..."
+            with _gemini_cd_lock:
+                _gemini_cooldown.pop(modelo, None)
             return True, texto
         except urllib.error.HTTPError as e:
             ultimo_codigo = e.code
@@ -396,10 +409,14 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
                 pass
             print(f"[Gemini:{modelo}] HTTP {e.code}: {err_body}")
             if e.code in (404, 429, 500, 503):
+                with _gemini_cd_lock:
+                    _gemini_cooldown[modelo] = time.time() + 180
                 continue
             return False, "Erro ao consultar a IA no momento."
         except Exception as e:
             print(f"[Gemini:{modelo}] Erro: {e}")
+            with _gemini_cd_lock:
+                _gemini_cooldown[modelo] = time.time() + 120
             continue
 
     if ultimo_codigo == 429:
@@ -3557,20 +3574,21 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
         print(f"[Mensagem] De +{sender_number} em {chat_label}: {texto_mensagem[:50]}")
 
     salved_media = None
+    max_cache_media_bytes = 25 * 1024 * 1024
     try:
-        if has_field(raw_msg, "imageMessage"):
+        if has_field(raw_msg, "imageMessage") and getattr(raw_msg.imageMessage, "fileLength", 0) <= max_cache_media_bytes:
             salved_media = os.path.join(TEMP_DIR, f"{msg_id}.jpg")
             c.download_any(raw_msg, salved_media)
             print(f"[Midia salva] Imagem de +{sender_number} em {chat_label}")
-        elif has_field(raw_msg, "videoMessage"):
+        elif has_field(raw_msg, "videoMessage") and getattr(raw_msg.videoMessage, "fileLength", 0) <= max_cache_media_bytes:
             salved_media = os.path.join(TEMP_DIR, f"{msg_id}.mp4")
             c.download_any(raw_msg, salved_media)
             print(f"[Midia salva] Video de +{sender_number} em {chat_label}")
-        elif has_field(raw_msg, "audioMessage"):
+        elif has_field(raw_msg, "audioMessage") and getattr(raw_msg.audioMessage, "fileLength", 0) <= max_cache_media_bytes:
             salved_media = os.path.join(TEMP_DIR, f"{msg_id}.ogg")
             c.download_any(raw_msg, salved_media)
             print(f"[Midia salva] Audio de +{sender_number} em {chat_label}")
-        elif has_field(raw_msg, "stickerMessage"):
+        elif has_field(raw_msg, "stickerMessage") and getattr(raw_msg.stickerMessage, "fileLength", 0) <= max_cache_media_bytes:
             salved_media = os.path.join(TEMP_DIR, f"{msg_id}.webp")
             c.download_any(raw_msg, salved_media)
             print(f"[Midia salva] Figurinha de +{sender_number} em {chat_label}")
