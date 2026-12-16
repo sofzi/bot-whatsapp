@@ -733,12 +733,28 @@ def _listar_recentes_dono(c: NewClient, somente_grupos: bool = False) -> list[tu
     recs = db.get_owner_recent_chats()
     ordenados = sorted(recs.items(), key=lambda kv: kv[1].get("last_at", 0), reverse=True)
     lista = []
+    vistos = set()
     for cid, info in ordenados:
         is_grp = bool(info.get("is_group"))
         if somente_grupos and not is_grp:
             continue
         nome = info.get("name") or _nome_legivel_chat(c, cid)
         lista.append((cid, nome, is_grp))
+        vistos.add(cid)
+    if not somente_grupos:
+        with ia_lock:
+            ativos_ids = list(ia_chats_ativos.keys())
+        for cid in ativos_ids:
+            if cid in vistos:
+                continue
+            is_grp = ("-" in cid) or (len(cid) >= 16 and not cid.startswith("7"))
+            try:
+                g_chk = c.get_group_info(build_jid(cid, "g.us"))
+                is_grp = bool(g_chk and g_chk.GroupName and g_chk.GroupName.Name)
+            except Exception:
+                is_grp = "-" in cid
+            lista.append((cid, _nome_legivel_chat(c, cid), is_grp))
+            vistos.add(cid)
     config_grupos_cache = lista
     return lista
 
@@ -1012,39 +1028,62 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
             _renovar("ia_start_all")
             c.reply_message(_render_config_menu("ia_start_all", chat, is_group, c), message, to=chat_clean)
             return True
+
+        def _desligar_chaves(chaves_base: list[str]) -> bool:
+            alvo_set = set(chaves_base)
+            with ia_lock:
+                for ck in list(alvo_set):
+                    cfg_ck = ia_chats_ativos.get(ck)
+                    if isinstance(cfg_ck, dict):
+                        for al in cfg_ck.get("aliases", []):
+                            alvo_set.add(al)
+                desligou = False
+                for ck in alvo_set:
+                    if ia_chats_ativos.pop(ck, None) is not None:
+                        desligou = True
+                    ia_chat_history.pop(ck, None)
+            for ck in alvo_set:
+                db.remove_ia_chat(ck)
+            return desligou
+
         if opc == "off" and resto:
+            if resto.lower() in ["tudo", "all", "todos"]:
+                with ia_lock:
+                    todas = list(ia_chats_ativos.keys())
+                _desligar_chaves(todas)
+                c.reply_message("Todas as IAs automaticas foram desativadas.\n\n" + _render_config_menu(sub, chat, is_group, c), message, to=chat_clean)
+                return True
+            if resto.isdigit() and 1 <= int(resto) <= len(config_grupos_cache):
+                gid, gname, is_grp_item = config_grupos_cache[int(resto) - 1]
+                chaves_alvo = [gid] if is_grp_item else (sorted(list(_variantes_br_numero(gid))) or [gid])
+                _desligar_chaves(chaves_alvo)
+                c.reply_message(f".iastart desativado em {gname}.\n\n" + _render_config_menu(sub, chat, is_group, c), message, to=chat_clean)
+                return True
             dig = re.sub(r"\D", "", resto)
             chaves_rem = sorted(list(_variantes_br_numero(dig))) if dig else [resto]
-            with ia_lock:
-                for ck in chaves_rem:
-                    ia_chats_ativos.pop(ck, None)
-                    ia_chat_history.pop(ck, None)
-            for ck in chaves_rem:
-                db.remove_ia_chat(ck)
+            _desligar_chaves(chaves_rem)
             c.reply_message(_render_config_menu(sub, chat, is_group, c), message, to=chat_clean)
             return True
+
         if opc.isdigit():
             val = int(opc)
             if 1 <= val <= len(config_grupos_cache):
                 gid, gname, is_grp_item = config_grupos_cache[val - 1]
                 chaves_alvo = [gid] if is_grp_item else (sorted(list(_variantes_br_numero(gid))) or [gid])
+                quer_desligar = resto.lower() in ["off", "desligar", "desativar", "parar", "stop"]
                 with ia_lock:
                     ja_ativo = any(ck in ia_chats_ativos for ck in chaves_alvo)
-                    if ja_ativo and not resto:
-                        for ck in chaves_alvo:
-                            ia_chats_ativos.pop(ck, None)
-                            ia_chat_history.pop(ck, None)
-                        ativou = False
-                    else:
+                if quer_desligar or (ja_ativo and not resto):
+                    _desligar_chaves(chaves_alvo)
+                    ativou = False
+                else:
+                    with ia_lock:
                         for ck in chaves_alvo:
                             ia_chats_ativos[ck] = {"instruction": resto, "target": ""}
                             ia_chat_history[ck] = deque(maxlen=12)
-                        ativou = True
-                for ck in chaves_alvo:
-                    if ativou:
+                    for ck in chaves_alvo:
                         db.set_ia_chat(ck, resto, "")
-                    else:
-                        db.remove_ia_chat(ck)
+                    ativou = True
                 c.reply_message(
                     f".iastart {'ativado' if ativou else 'desativado'} em {gname}.\n\n" + _render_config_menu(sub, chat, is_group, c),
                     message,
@@ -1053,6 +1092,10 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
                 return True
             dig = re.sub(r"\D", "", opc)
             if 10 <= len(dig) <= 15:
+                if resto.lower() in ["off", "desligar", "desativar", "parar", "stop"]:
+                    _desligar_chaves(sorted(list(_variantes_br_numero(dig))) or [dig])
+                    c.reply_message(f".iastart desativado para +{dig}.\n\n" + _render_config_menu(sub, chat, is_group, c), message, to=chat_clean)
+                    return True
                 chaves_sal = sorted(list(_variantes_br_numero(dig))) or [dig]
                 with ia_lock:
                     for ck in chaves_sal:
