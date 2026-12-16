@@ -227,20 +227,24 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
             return
 
         tmp_conv = mp4_path + ".conv.mp4"
-        cmd = [
-            FFMPEG_BIN,
-            "-y",
-            "-i", mp4_path,
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-c:v", "libx264",
-            "-preset", "veryfast",
-            "-crf", "23",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-b:a", "128k",
-            "-movflags", "+faststart",
-            tmp_conv,
-        ]
+        if tem_h264:
+            cmd = [
+                FFMPEG_BIN, "-y", "-i", mp4_path,
+                "-c:v", "copy",
+                "-c:a", "copy" if tem_aac else "aac",
+            ]
+            if not tem_aac:
+                cmd.extend(["-b:a", "128k"])
+            cmd.extend(["-movflags", "+faststart", tmp_conv])
+        else:
+            cmd = [
+                FFMPEG_BIN, "-y", "-i", mp4_path,
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-pix_fmt", "yuv420p", "-threads", "0",
+                "-c:a", "aac", "-b:a", "128k",
+                "-movflags", "+faststart", tmp_conv,
+            ]
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         if res.returncode == 0 and os.path.exists(tmp_conv) and os.path.getsize(tmp_conv) > 0:
             os.replace(tmp_conv, mp4_path)
