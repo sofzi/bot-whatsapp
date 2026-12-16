@@ -3288,9 +3288,14 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
                     c.reply_message("Nao foi possivel obter o video.", message, to=chat_clean)
                 return
 
-            fut_aud = _msg_executor.submit(mp.extract_audio, input_video, output_audio, 10)
+            aud_res = [False, 0]
+            def _run_aud():
+                aud_res[0], aud_res[1] = mp.extract_audio(input_video, output_audio, max_duration=10)
+            t_aud = threading.Thread(target=_run_aud, daemon=True)
+            t_aud.start()
             sticker_ok = mp.convert_video_to_sticker(input_video, output_webp, max_duration=10)
-            audio_ok, audio_dur = fut_aud.result()
+            t_aud.join()
+            audio_ok, audio_dur = aud_res[0], aud_res[1]
 
             if sticker_ok:
                 nome_meta = f"+{owner_number}" if owner_number else "audiosticker"
