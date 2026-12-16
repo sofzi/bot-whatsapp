@@ -356,7 +356,7 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
         isinstance(c_item, dict) and any("inline_data" in p for p in c_item.get("parts", []))
         for c_item in contents
     )
-    req_timeout = 25 if tem_midia else 12
+    req_timeout = 18 if tem_midia else 7
     modelos = [
         "gemini-flash-lite-latest",
         "gemini-3.5-flash-lite",
@@ -601,19 +601,30 @@ def extrair_jid_alvo_grupo(raw_msg, texto_mensagem: str):
             return build_jid(num, "s.whatsapp.net"), num
     return None, None
 
+_group_admin_cache = {}
+_group_admin_lock = threading.Lock()
+
 def eh_admin_do_grupo(c: NewClient, chat, sender_number: str, sender_user: str) -> bool:
+    gid = getattr(chat, "User", "") or ""
+    alvos = {x for x in [sender_number, sender_user] if x}
+    if not gid or not alvos:
+        return False
+    agora = time.time()
+    with _group_admin_lock:
+        cached = _group_admin_cache.get(gid)
+        if cached and (agora - cached[1]) < 120:
+            return bool(alvos & cached[0])
     try:
         g_info = c.get_group_info(chat)
-        alvos = {x for x in [sender_number, sender_user] if x}
+        admins_ids = set()
         for p in g_info.Participants:
             if p.IsAdmin or p.IsSuperAdmin:
-                ids_p = {
-                    getattr(p.JID, "User", ""),
-                    getattr(p.LID, "User", ""),
-                    getattr(p.PhoneNumber, "User", ""),
-                }
-                if alvos & ids_p:
-                    return True
+                for x in (getattr(p.JID, "User", ""), getattr(p.LID, "User", ""), getattr(p.PhoneNumber, "User", "")):
+                    if x:
+                        admins_ids.add(x)
+        with _group_admin_lock:
+            _group_admin_cache[gid] = (admins_ids, agora)
+        return bool(alvos & admins_ids)
     except Exception as err:
         print(f"Erro ao verificar admin do grupo: {err}")
     return False
@@ -703,8 +714,11 @@ def usuario_esta_bloqueado(c: NewClient, chat, is_group: bool, chaves_remetente:
 
 def limpar_cache_grupos_periodicamente():
     limite_segundos = 12 * 3600
+    primeiro = True
     while True:
-        time.sleep(600)
+        if not primeiro:
+            time.sleep(600)
+        primeiro = False
         agora = time.time()
         chaves_expiradas = [
             k for k, v in list(message_cache.items())

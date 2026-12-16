@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import threading
@@ -5,13 +6,23 @@ import time
 
 DB_FILE = "database.json"
 _db_lock = threading.Lock()
+_db_cache = None
+_db_cache_mtime = None
 
 def _load_db_unlocked():
+    global _db_cache, _db_cache_mtime
     if not os.path.exists(DB_FILE):
-        return {"authorized_users": {}}
+        _db_cache = {"authorized_users": {}}
+        _db_cache_mtime = None
+        return copy.deepcopy(_db_cache)
     try:
+        mtime = os.path.getmtime(DB_FILE)
+        if _db_cache is not None and _db_cache_mtime == mtime:
+            return copy.deepcopy(_db_cache)
         with open(DB_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            _db_cache = json.load(f)
+            _db_cache_mtime = mtime
+            return copy.deepcopy(_db_cache)
     except Exception:
         return {"authorized_users": {}}
 
@@ -20,10 +31,16 @@ def load_db():
         return _load_db_unlocked()
 
 def _save_db_unlocked(data):
+    global _db_cache, _db_cache_mtime
     tmp_file = DB_FILE + ".tmp"
     with open(tmp_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
     os.replace(tmp_file, DB_FILE)
+    _db_cache = copy.deepcopy(data)
+    try:
+        _db_cache_mtime = os.path.getmtime(DB_FILE)
+    except Exception:
+        _db_cache_mtime = None
 
 def save_db(data):
     with _db_lock:
@@ -354,6 +371,7 @@ def get_owner_recent_chats() -> dict:
 def record_owner_recent_chat(chat_id: str, name: str, is_group: bool, max_items: int = 40):
     if not chat_id:
         return
+    agora = time.time()
     with _db_lock:
         db = _load_db_unlocked()
         recs = db.get("owner_recent_chats", {})
@@ -362,10 +380,13 @@ def record_owner_recent_chat(chat_id: str, name: str, is_group: bool, max_items:
         cur = recs.get(chat_id, {})
         if not isinstance(cur, dict):
             cur = {}
+        novo_nome = (name or cur.get("name") or chat_id)[:80]
+        if (agora - float(cur.get("last_at", 0))) < 60 and cur.get("name") == novo_nome:
+            return
         recs[chat_id] = {
-            "name": (name or cur.get("name") or chat_id)[:80],
+            "name": novo_nome,
             "is_group": bool(is_group),
-            "last_at": time.time(),
+            "last_at": agora,
         }
         if len(recs) > max_items:
             ordenados = sorted(recs.items(), key=lambda kv: kv[1].get("last_at", 0), reverse=True)[:max_items]
