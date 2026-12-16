@@ -646,6 +646,28 @@ def eh_admin_do_grupo(c: NewClient, chat, sender_number: str, sender_user: str) 
         print(f"Erro ao verificar admin do grupo: {err}")
     return False
 
+_group_info_cache = {}
+_group_info_lock = threading.Lock()
+
+def _obter_group_info_cache(c: NewClient, chat, ttl: int = 120):
+    gid = getattr(chat, "User", "") or ""
+    if not gid:
+        return None
+    agora = time.time()
+    with _group_info_lock:
+        entry = _group_info_cache.get(gid)
+        if entry and (agora - entry[1]) < ttl:
+            return entry[0]
+    try:
+        g_info = c.get_group_info(chat)
+        if g_info:
+            with _group_info_lock:
+                _group_info_cache[gid] = (g_info, agora)
+            return g_info
+    except Exception:
+        pass
+    return None
+
 def alvo_corresponde_ids(c: NewClient, chat, alvo_num: str, ids_ref: set, msg_cache: dict = None, stanza_id: str = None) -> bool:
     ids_validos = {x for x in ids_ref if x}
     if not ids_validos:
@@ -657,7 +679,9 @@ def alvo_corresponde_ids(c: NewClient, chat, alvo_num: str, ids_ref: set, msg_ca
             return True
     try:
         if chat and chat.Server == "g.us" and alvo_num:
-            g_info = c.get_group_info(chat)
+            g_info = _obter_group_info_cache(c, chat)
+            if not g_info:
+                return False
             for p in g_info.Participants:
                 pn = getattr(p.PhoneNumber, "User", "") or getattr(p.JID, "User", "")
                 lid = getattr(p.LID, "User", "")
