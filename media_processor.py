@@ -283,11 +283,18 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
         status = _ytdlp_baixar_com_limite(url, ydl_opts, max_filesize_mb, max_duration_sec)
         if status == "ok":
             if not (os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0):
-                candidatos = [p for p in glob.glob(base_sem_ext + ".*") if os.path.getsize(p) > 0 and not p.endswith(".part")]
+                exts_video = (".mp4", ".mkv", ".webm", ".mov", ".m4v")
+                candidatos = [
+                    p for p in glob.glob(base_sem_ext + ".*")
+                    if os.path.getsize(p) > 0 and not p.endswith(".part") and p.lower().endswith(exts_video)
+                ]
                 if candidatos:
-                    os.replace(candidatos[0], output_mp4_path)
+                    maior = max(candidatos, key=os.path.getsize)
+                    os.replace(maior, output_mp4_path)
             if os.path.exists(output_mp4_path) and os.path.getsize(output_mp4_path) > 0:
                 _garantir_mp4_compativel_whatsapp(output_mp4_path)
+                if os.path.getsize(output_mp4_path) > 64 * 1024 * 1024:
+                    return False, "insuportado"
                 return True, "ok"
         return False, status
     except Exception as e:
