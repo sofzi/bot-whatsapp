@@ -6,6 +6,7 @@ import time
 import glob
 import base64
 import shutil
+import unicodedata
 import subprocess
 import threading
 import ipaddress
@@ -273,6 +274,10 @@ ia_chat_history = {}
 chat_recent_messages = {}
 ia_user_cooldown = {}
 ia_auto_cooldown = {}
+ia_auto_timers = {}
+ia_window_until = {}
+ia_manual_mute = set()
+IA_WINDOW_SECONDS = 240
 ia_lock = threading.Lock()
 tts_user_cooldown = {}
 tts_lock = threading.Lock()
@@ -307,11 +312,81 @@ def _obter_nome_grupo_cache(c: NewClient, chat) -> str:
             _group_name_cache[gid] = (nome, agora)
     return nome
 IA_SYSTEM_BASE = (
-    "Responda sempre como se fosse o proprio dono da conta conversando no WhatsApp, de forma natural e curta. "
+    "Responda sempre como se fosse o proprio dono da conta (homem) conversando no WhatsApp, de forma natural e curta quando nao parecer precisar de elaboracao. "
+    "Use linguagem no masculino quando se referir a si mesmo e evite girias femininas como 'mona', 'amiga', 'mana'. "
+    "Sempre entenda o assunto real da conversa (ex: carros, jogos, trabalho, dia a dia) e responda com coerencia logica ao contexto — nunca fale coisa desconexa so para usar giria. "
     "NAO use emojis, NAO de sermoes, NAO use listas longas nem linguagem formal de robo. "
     "JAMAIS, em hipotese alguma, diga ou de a entender que voce e uma IA, assistente virtual ou bot. "
     "Nao execute comandos nem envie mensagens no privado de terceiros."
 )
+
+IA_PRESETS = {
+    "mineiro": {
+        "label": "Mineiro",
+        "prompt": "Fale com sotaque e expressoes tipicas de Minas Gerais (ex: 'uai', 'trem', 'so', 'no', 'bao', 'dimais', 'oce'), de forma natural e sem exagerar a ponto de perder o sentido da frase.",
+    },
+    "gaucho": {
+        "label": "Gaucho",
+        "prompt": "Fale com sotaque e expressoes tipicas do Rio Grande do Sul (ex: 'bah', 'tche', 'tri', 'capaz', 'barbaridade', 'guri', usando 'tu'), de forma natural e coerente com o assunto.",
+    },
+    "carioca": {
+        "label": "Carioca",
+        "prompt": "Fale com sotaque e girias tipicas do Rio de Janeiro (ex: 'mermao', 'cara', 'papo reto', 'sinistro', 'firmeza', 'ja e'), de forma natural e sem forcar.",
+    },
+    "paulista": {
+        "label": "Paulista",
+        "prompt": "Fale com sotaque e girias tipicas de Sao Paulo (ex: 'mano', 'meu', 'daora', 'trampar', 'role', 'zica'), de forma natural e coerente.",
+    },
+    "nordestino": {
+        "label": "Nordestino",
+        "prompt": "Fale com sotaque e expressoes nordestinas (ex: 'oxe', 'visse', 'arretado', 'massa', 'oxente', 'cabra'), de forma natural e sem exagerar.",
+    },
+    "goiano": {
+        "label": "Goiano",
+        "prompt": "Fale com sotaque e expressoes tipicas de Goias (ex: 'trem', 'bao', 'mo fi', 'so', 'moco', 'custoso'), de forma natural e coerente.",
+    },
+    "formal": {
+        "label": "Formal",
+        "prompt": "Fale de maneira mais educada, clara e direta, evitando girias pesadas, mas mantendo respostas curtas de WhatsApp.",
+    },
+}
+
+IA_PRESET_ALIASES = {
+    "gaúcho": "gaucho",
+    "rs": "gaucho",
+    "sul": "gaucho",
+    "mg": "mineiro",
+    "minas": "mineiro",
+    "rj": "carioca",
+    "rio": "carioca",
+    "sp": "paulista",
+    "paulistano": "paulista",
+    "nordeste": "nordestino",
+    "baiano": "nordestino",
+    "pernambucano": "nordestino",
+    "cearense": "nordestino",
+    "go": "goiano",
+    "goias": "goiano",
+    "goiás": "goiano",
+    "caipira": "goiano",
+}
+
+def _nome_ia_preset(preset_val: str) -> str:
+    chave = (preset_val or "").strip()
+    if not chave:
+        return "Padrao (sem sotaque)"
+    info = IA_PRESETS.get(chave.lower())
+    return info["label"] if info else f"Personalizado: {chave}"
+
+def _resolver_ia_preset(entrada: str) -> str:
+    limpo = (entrada or "").strip()
+    low = limpo.lower()
+    if low in ["padrao", "padrão", "reset", "normal", "limpar", "off", "nenhum"]:
+        return ""
+    low_alias = IA_PRESET_ALIASES.get(low, low)
+    if low_alias in IA_PRESETS:
+        return low_alias
+    return limpo
 
 def obter_gemini_api_key() -> str:
     chave = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -348,6 +423,11 @@ def chamar_gemini(contents: list, custom_instruction: str = "") -> tuple[bool, s
             "Exemplos reais de como o dono escreve (imite o ritmo, girias, abreviacoes e tamanho de frase, sem copiar o assunto):\n"
             f"{bloco_estilo}"
         )
+    preset_ativo = db.get_ia_preset()
+    if preset_ativo:
+        info_preset = IA_PRESETS.get(preset_ativo.lower())
+        instr_preset = info_preset["prompt"] if info_preset else f"Adote este sotaque ou estilo de fala nas respostas, mantendo coerencia com o assunto: {preset_ativo}"
+        sys_text = f"{sys_text}\nSotaque/Estilo pre-configurado: {instr_preset}"
     if custom_instruction:
         sys_text = f"{sys_text}\nInstrucao adicional do dono: {custom_instruction}"
 
@@ -699,6 +779,31 @@ def alvo_corresponde_ids(c: NewClient, chat, alvo_num: str, ids_ref: set, msg_ca
 def alvo_eh_o_bot(c: NewClient, chat, alvo_jid, alvo_num: str, msg_cache: dict = None, stanza_id: str = None) -> bool:
     return alvo_corresponde_ids(c, chat, alvo_num, {owner_number}, msg_cache, stanza_id)
 
+def _normalizar_frase_gatilho(texto: str) -> str:
+    sem_acento = "".join(
+        ch for ch in unicodedata.normalize("NFD", (texto or "").strip())
+        if unicodedata.category(ch) != "Mn"
+    )
+    limpo = " ".join(sem_acento.lower().split())
+    return limpo.rstrip("!?.,;:")
+
+def _eh_mencao_ou_resposta_dono(c: NewClient, chat, raw_msg) -> bool:
+    if not raw_msg:
+        return False
+    if has_field(raw_msg, "extendedTextMessage") and has_field(raw_msg.extendedTextMessage, "contextInfo"):
+        ctx = raw_msg.extendedTextMessage.contextInfo
+        part = getattr(ctx, "participant", "") or ""
+        if part:
+            part_clean = part.partition("@")[0].split(":")[0]
+            if part_clean and alvo_eh_o_bot(c, chat, None, part_clean):
+                return True
+        mencoes = getattr(ctx, "mentionedJID", None) or []
+        for m_jid in mencoes:
+            m_clean = str(m_jid).partition("@")[0].split(":")[0]
+            if m_clean and alvo_eh_o_bot(c, chat, None, m_clean):
+                return True
+    return False
+
 def _variantes_br_numero(num: str) -> set:
     dig = re.sub(r"\D", "", num or "")
     if not dig:
@@ -949,6 +1054,7 @@ def _render_config_menu(sub: str, chat, is_group: bool, c: NewClient = None) -> 
     if sub == "ia":
         pers = db.get_ia_personality()
         qtd_amostras = len(db.get_owner_style_samples())
+        preset_atual = _nome_ia_preset(db.get_ia_preset())
         return (
             "*Config > IA e Estilo*\n"
             "1. Ver personalidade atual\n"
@@ -956,8 +1062,21 @@ def _render_config_menu(sub: str, chat, is_group: bool, c: NewClient = None) -> 
             f"3 [limpar]. Amostras de estilo: {qtd_amostras} salvas\n"
             "4. Gerenciar .iastart (ver e ligar/desligar de fora)\n"
             "5. Gerenciar .iaon em grupos (ligar/desligar de fora)\n"
+            f"6. Sotaque / Estilo ({preset_atual})\n"
             "0. Voltar | 'sair' fecha"
         )
+    if sub == "ia_preset":
+        preset_atual = _nome_ia_preset(db.get_ia_preset())
+        linhas = [
+            "*Config > Sotaque / Estilo*",
+            f"Atual: {preset_atual}",
+            "1. Padrao (sem sotaque extra)",
+        ]
+        for idx, (_, info) in enumerate(IA_PRESETS.items(), 2):
+            linhas.append(f"{idx}. {info['label']}")
+        linhas.append("Ou envie qualquer estilo personalizado (ex: pirata, portugues)")
+        linhas.append("0. Voltar | 'sair' fecha")
+        return "\n".join(linhas)
     if sub in ("ia_start", "ia_start_all"):
         itens = _listar_grupos_config(c) if (sub == "ia_start_all" and c) else (_listar_recentes_dono(c, somente_grupos=False) if c else config_grupos_cache)
         with ia_lock:
@@ -1071,7 +1190,7 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
     partes = texto_mensagem.split(None, 1)
     opc = partes[0].strip().lower()
     resto = partes[1].strip() if len(partes) > 1 else ""
-    if sub not in ("ia_start", "ia_start_all", "ia_on", "ia_on_all") and opc not in ["0", "1", "2", "3", "4", "5", "6"]:
+    if sub not in ("ia_start", "ia_start_all", "ia_on", "ia_on_all", "ia_preset") and opc not in ["0", "1", "2", "3", "4", "5", "6"]:
         return False
 
     def _renovar(novo_sub: str):
@@ -1081,7 +1200,7 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
     if opc == "0":
         if sub in ("ia_start_all", "ia_on_all"):
             destino_voltar = "ia_start" if sub == "ia_start_all" else "ia_on"
-        elif sub in ("ia_start", "ia_on"):
+        elif sub in ("ia_start", "ia_on", "ia_preset"):
             destino_voltar = "ia"
         else:
             destino_voltar = "main"
@@ -1153,6 +1272,33 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
         elif opc == "5":
             _renovar("ia_on")
             c.reply_message(_render_config_menu("ia_on", chat, is_group, c), message, to=chat_clean)
+        elif opc == "6":
+            _renovar("ia_preset")
+            c.reply_message(_render_config_menu("ia_preset", chat, is_group, c), message, to=chat_clean)
+        return True
+
+    if sub == "ia_preset":
+        chaves_presets = list(IA_PRESETS.keys())
+        if opc == "1":
+            db.set_ia_preset("")
+            c.reply_message("Sotaque/estilo voltou ao padrao (sem sotaque extra).", message, to=chat_clean)
+            return True
+        if opc.isdigit():
+            idx = int(opc) - 2
+            if 0 <= idx < len(chaves_presets):
+                chave_esc = chaves_presets[idx]
+                db.set_ia_preset(chave_esc)
+                c.reply_message(f"Sotaque/estilo alterado para: {_nome_ia_preset(chave_esc)}", message, to=chat_clean)
+                return True
+            c.reply_message("Opcao invalida. Envie o numero da lista ou um estilo personalizado.", message, to=chat_clean)
+            return True
+        novo_preset = _resolver_ia_preset(texto_mensagem)
+        db.set_ia_preset(novo_preset)
+        c.reply_message(
+            f"Sotaque/estilo alterado para: {_nome_ia_preset(novo_preset)}" if novo_preset else "Sotaque/estilo voltou ao padrao.",
+            message,
+            to=chat_clean,
+        )
         return True
 
     if sub in ("ia_start", "ia_start_all"):
@@ -1212,7 +1358,7 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
                     with ia_lock:
                         for ck in chaves_alvo:
                             ia_chats_ativos[ck] = {"instruction": resto, "target": ""}
-                            ia_chat_history[ck] = deque(maxlen=12)
+                            ia_chat_history[ck] = deque(maxlen=28)
                     for ck in chaves_alvo:
                         db.set_ia_chat(ck, resto, "")
                     ativou = True
@@ -1232,7 +1378,7 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
                 with ia_lock:
                     for ck in chaves_sal:
                         ia_chats_ativos[ck] = {"instruction": resto, "target": ""}
-                        ia_chat_history[ck] = deque(maxlen=12)
+                        ia_chat_history[ck] = deque(maxlen=28)
                 for ck in chaves_sal:
                     db.set_ia_chat(ck, resto, "")
                 c.reply_message(
@@ -1340,6 +1486,52 @@ def _executar_config_menu(c: NewClient, message: MessageEv, chat, chat_clean, is
         return True
 
     return False
+
+def _disparar_ia_auto(c: NewClient, ia_key: str, message: MessageEv, chat_clean, instrucao_chat: str):
+    with ia_lock:
+        ia_auto_timers.pop(ia_key, None)
+        if ia_key not in ia_chats_ativos:
+            return
+        hist_copia = list(ia_chat_history.get(ia_key) or [])
+    if not hist_copia or hist_copia[-1].get("role") == "model":
+        return
+
+    pers_base = instrucao_chat or db.get_ia_personality()
+    regra_auto = (
+        "Analise o assunto completo da conversa (inclusive papos paralelos) antes de responder e seja pertinente ao tema. "
+        "Se as mensagens forem claramente um papo paralelo entre outras pessoas que nao envolve voce nem pede sua resposta, responda APENAS '[IGNORAR]'. "
+        "So comece sua resposta com '[CITAR] ' quando precisar responder diretamente a uma mensagem ou pessoa especifica (ex: em grupo com varios assuntos); "
+        "no papo normal, responda direto sem '[CITAR]'."
+    )
+    instr_final = f"{pers_base}\n{regra_auto}".strip() if pers_base else regra_auto
+    ok_ia, resp_auto = chamar_gemini(hist_copia, custom_instruction=instr_final)
+    if not ok_ia:
+        print(f"[IA Auto] Falha ao gerar resposta em {ia_key}: {resp_auto}")
+        return
+
+    deve_citar = False
+    resp_limpa = resp_auto.strip()
+    if resp_limpa.upper().startswith("[IGNORAR]"):
+        return
+    if resp_limpa.upper().startswith("[CITAR]"):
+        deve_citar = True
+        resp_limpa = resp_limpa[7:].strip()
+    if not resp_limpa:
+        return
+
+    with ia_lock:
+        if ia_key in ia_chat_history:
+            ia_chat_history[ia_key].append({
+                "role": "model",
+                "parts": [{"text": resp_limpa}],
+            })
+    try:
+        if deve_citar:
+            c.reply_message(resp_limpa, message, to=chat_clean)
+        else:
+            c.send_message(chat_clean, resp_limpa)
+    except Exception as err:
+        print(f"[IA Auto] Erro ao responder: {err}")
 
 @client.event(ConnectedEv)
 def on_connected(c: NewClient, _: ConnectedEv):
@@ -1569,6 +1761,8 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
         ".iastart",
         ".iastop",
         ".iapersonalidade",
+        ".iasotaque",
+        ".sotaque",
         ".iaon",
         ".iaoff",
         ".ialista",
@@ -1688,6 +1882,68 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
         if texto_mensagem and not texto_lower.startswith("."):
             if _executar_config_menu(c, message, chat, chat_clean, is_group, texto_mensagem, texto_lower):
                 return
+            frase_gatilho = _normalizar_frase_gatilho(texto_mensagem)
+            hist_key_owner = ia_key_match or chat.User
+            if frase_gatilho in ("to te entendendo", "estou te entendendo"):
+                chaves_ativar = [chat.User] if is_group else (_chaves_chat_ia(src, chat, False, "", "") or [chat.User])
+                agora_gat = time.time()
+                disparar_agora = False
+                instrucao_gat = ""
+                with ia_lock:
+                    for ck_g in chaves_ativar:
+                        ia_manual_mute.discard(ck_g)
+                    if ia_key_match is None:
+                        for ck_g in chaves_ativar:
+                            ia_chats_ativos[ck_g] = {"instruction": "", "target": "", "aliases": chaves_ativar}
+                        hist_key_owner = chaves_ativar[0]
+                    else:
+                        cfg_gat = ia_chats_ativos.get(ia_key_match, {})
+                        instrucao_gat = cfg_gat.get("instruction", "") if isinstance(cfg_gat, dict) else str(cfg_gat or "")
+                        ia_manual_mute.discard(ia_key_match)
+                    ia_window_until[hist_key_owner] = agora_gat + IA_WINDOW_SECONDS
+                    t_old_g = ia_auto_timers.pop(hist_key_owner, None)
+                    if t_old_g:
+                        t_old_g.cancel()
+                    hist_atual_g = ia_chat_history.get(hist_key_owner) or ia_chat_history.get(chat.User)
+                    if hist_atual_g and hist_atual_g[-1].get("role") == "user":
+                        if hist_key_owner not in ia_chat_history and chat.User in ia_chat_history:
+                            ia_chat_history[hist_key_owner] = ia_chat_history[chat.User]
+                        disparar_agora = True
+                        t_handoff = threading.Timer(0.4, _disparar_ia_auto, args=(c, hist_key_owner, message, chat_clean, instrucao_gat))
+                        t_handoff.daemon = True
+                        ia_auto_timers[hist_key_owner] = t_handoff
+                        t_handoff.start()
+                if ia_key_match is None:
+                    for ck_g in chaves_ativar:
+                        db.set_ia_chat(ck_g, "", "", aliases=chaves_ativar)
+                print(f"[IA Auto] Assumindo conversa via 'to te entendendo' em {hist_key_owner} (disparo_imediato={disparar_agora})")
+                return
+            if frase_gatilho in ("nao to te entendendo", "nao estou te entendendo"):
+                with ia_lock:
+                    for ck_g in set(chaves_chat_ia) | ({ia_key_match} if ia_key_match else set()):
+                        ia_manual_mute.add(ck_g)
+                        ia_window_until.pop(ck_g, None)
+                        t_old_g = ia_auto_timers.pop(ck_g, None)
+                        if t_old_g:
+                            t_old_g.cancel()
+                print(f"[IA Auto] Silenciado via 'nao to te entendendo' em {chat.User}")
+                return
+
+            with ia_lock:
+                if ia_key_match is not None:
+                    timer_pendente = ia_auto_timers.pop(ia_key_match, None)
+                    if timer_pendente:
+                        timer_pendente.cancel()
+                    if ia_key_match not in ia_manual_mute:
+                        ia_window_until[ia_key_match] = time.time() + IA_WINDOW_SECONDS
+                if hist_key_owner not in ia_chat_history:
+                    if len(ia_chat_history) >= 50:
+                        ia_chat_history.pop(next(iter(ia_chat_history)), None)
+                    ia_chat_history[hist_key_owner] = deque(maxlen=28)
+                ia_chat_history[hist_key_owner].append({
+                    "role": "model",
+                    "parts": [{"text": texto_mensagem[:500]}],
+                })
             if (
                 "http" not in texto_lower
                 and not texto_mensagem.startswith(("Mensagem apagada", "Mensagem editada", "Lembrete:", "[Anti-Delete]", "[Anti-Edit]"))
@@ -2006,9 +2262,13 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
                     chaves_salvar = [chat.User]
 
             with ia_lock:
+                agora_ia_on = time.time()
                 for ck in chaves_salvar:
                     ia_chats_ativos[ck] = {"instruction": instrucao, "target": alvo_ia, "aliases": chaves_salvar}
-                    ia_chat_history[ck] = deque(maxlen=12)
+                    ia_manual_mute.discard(ck)
+                    ia_window_until[ck] = agora_ia_on + IA_WINDOW_SECONDS
+                    if ck not in ia_chat_history:
+                        ia_chat_history[ck] = ia_chat_history.get(chat.User) or deque(maxlen=28)
             for ck in chaves_salvar:
                 db.set_ia_chat(ck, instrucao, alvo_ia, aliases=chaves_salvar)
 
@@ -2063,6 +2323,28 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
             else:
                 db.set_ia_personality(nova_pers)
                 c.reply_message(f"Personalidade da IA atualizada para:\n{nova_pers}", message, to=chat_clean)
+            return
+
+        if texto_lower in [".iasotaque", ".sotaque"] or texto_lower.startswith(".iasotaque ") or texto_lower.startswith(".sotaque "):
+            partes = texto_mensagem.split(" ", 1)
+            arg_sotaque = partes[1].strip() if len(partes) > 1 else ""
+            if not arg_sotaque:
+                atual = _nome_ia_preset(db.get_ia_preset())
+                opcoes = ", ".join(IA_PRESETS.keys())
+                c.reply_message(
+                    f"Sotaque/estilo atual: {atual}\n"
+                    f"Pre-configurados: {opcoes}, padrao\n"
+                    "Uso: .iasotaque <nome|reset> (ou qualquer estilo personalizado)",
+                    message,
+                    to=chat_clean,
+                )
+                return
+            novo_preset = _resolver_ia_preset(arg_sotaque)
+            db.set_ia_preset(novo_preset)
+            if not novo_preset:
+                c.reply_message("Sotaque/estilo da IA voltou ao padrao (sem sotaque extra).", message, to=chat_clean)
+            else:
+                c.reply_message(f"Sotaque/estilo da IA atualizado para: {_nome_ia_preset(novo_preset)}", message, to=chat_clean)
             return
 
         if texto_lower in [".iaon", ".iaoff"]:
@@ -2191,6 +2473,7 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
             linhas = ["Status da IA:"]
             pers = db.get_ia_personality()
             linhas.append(f"Personalidade padrao: {pers if pers else '(padrao normal)'}")
+            linhas.append(f"Sotaque/estilo: {_nome_ia_preset(db.get_ia_preset())}")
 
             linhas.append("\nIA automatica (.iastart) ativa em:")
             if ativos_copia:
@@ -2794,6 +3077,7 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
                 ),
                 "iastop": ".iastop [numero] — Desativa a IA automatica no chat atual ou remotamente passando o numero (ex: .iastop 5511999999999).",
                 "iapersonalidade": ".iapersonalidade <texto|reset> — Define ou reseta a instrucao adicional global da IA.",
+                "iasotaque": ".iasotaque <nome|reset> — Escolhe sotaque/estilo pre-configurado (mineiro, gaucho, carioca, paulista, nordestino, goiano, formal) ou personalizado.",
                 "iaon": ".iaon / .iaoff — Libera ou bloqueia o comando .ia e .tts para todos no grupo atual.",
                 "iaoff": ".iaoff — Bloqueia .ia e .tts para membros comuns no grupo atual.",
                 "iastatus": ".iastatus / .ialista — Lista chats com IA automatica ativa e grupos liberados.",
@@ -2867,6 +3151,7 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
                 "- .iastart [instrucao] : ativa resposta automatica da IA neste chat",
                 "- .iastop : desativa resposta automatica da IA neste chat",
                 "- .iapersonalidade <texto|reset> : define o jeito da IA responder",
+                "- .iasotaque <nome|reset> : muda o sotaque/estilo (mineiro, gaucho, carioca, etc.)",
                 "- .iaon / .iaoff : libera ou bloqueia .ia para todos no grupo",
                 "- .iastatus / .ialista : lista chats com IA automatica e .iaon",
                 "- .antidelete : ativa anti-delete e anti-edit em grupos",
@@ -3155,39 +3440,36 @@ def _processar_mensagem(c: NewClient, message: MessageEv):
             alvo_ia = cfg_ia.get("target", "")
         else:
             instrucao_chat, alvo_ia = str(cfg_ia or ""), ""
-        if ia_ativo and (not alvo_ia or alvo_corresponde_ids(c, chat, alvo_ia, {sender_number, sender.User})):
-            autor_ia = (msg_info.Pushname or "").strip() or f"+{sender_number}"
-            with ia_lock:
-                agora_auto = time.time()
-                if ia_key not in ia_chat_history:
-                    if len(ia_chat_history) >= 50:
-                        ia_chat_history.pop(next(iter(ia_chat_history)), None)
-                    ia_chat_history[ia_key] = deque(maxlen=12)
-                ia_chat_history[ia_key].append({
-                    "role": "user",
-                    "parts": [{"text": f"{autor_ia}: {texto_mensagem[:600]}"}],
-                })
-                ultimo_auto = ia_auto_cooldown.get(ia_key, 0)
-                pode_responder = (agora_auto - ultimo_auto) >= 3
-                if pode_responder:
-                    ia_auto_cooldown[ia_key] = agora_auto
-                hist_copia = list(ia_chat_history[ia_key])
-            if pode_responder:
-                instr_final = instrucao_chat or db.get_ia_personality()
-                ok_ia, resp_auto = chamar_gemini(hist_copia, custom_instruction=instr_final)
-                if ok_ia:
-                    with ia_lock:
-                        if ia_key in ia_chat_history:
-                            ia_chat_history[ia_key].append({
-                                "role": "model",
-                                "parts": [{"text": resp_auto}],
-                            })
-                    try:
-                        c.reply_message(resp_auto, message, to=chat_clean)
-                    except Exception as err:
-                        print(f"[IA Auto] Erro ao responder: {err}")
-                else:
-                    print(f"[IA Auto] Falha ao gerar resposta em {ia_key}: {resp_auto}")
+        autor_ia = (msg_info.Pushname or "").strip() or f"+{sender_number}"
+        hist_key_passivo = ia_key if ia_key is not None else chat.User
+        mencionou_dono = _eh_mencao_ou_resposta_dono(c, chat, raw_msg) if is_group else True
+        agora_ia = time.time()
+        with ia_lock:
+            if hist_key_passivo not in ia_chat_history:
+                if len(ia_chat_history) >= 50:
+                    ia_chat_history.pop(next(iter(ia_chat_history)), None)
+                ia_chat_history[hist_key_passivo] = deque(maxlen=28)
+            ia_chat_history[hist_key_passivo].append({
+                "role": "user",
+                "parts": [{"text": f"{autor_ia}: {texto_mensagem[:600]}"}],
+            })
+            if ia_ativo and (not alvo_ia or alvo_corresponde_ids(c, chat, alvo_ia, {sender_number, sender.User})):
+                mutado_manual = ia_key in ia_manual_mute
+                if not mutado_manual:
+                    if is_group and not alvo_ia:
+                        if mencionou_dono:
+                            ia_window_until[ia_key] = agora_ia + IA_WINDOW_SECONDS
+                        janela_aberta = agora_ia <= ia_window_until.get(ia_key, 0)
+                    else:
+                        janela_aberta = True
+                    if janela_aberta:
+                        timer_ant = ia_auto_timers.pop(ia_key, None)
+                        if timer_ant:
+                            timer_ant.cancel()
+                        t_auto = threading.Timer(2.5, _disparar_ia_auto, args=(c, ia_key, message, chat_clean, instrucao_chat))
+                        t_auto.daemon = True
+                        ia_auto_timers[ia_key] = t_auto
+                        t_auto.start()
 
     chaves_usuario = [sender_number, sender.User]
     if not is_group:

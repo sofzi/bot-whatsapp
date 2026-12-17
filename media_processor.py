@@ -211,7 +211,7 @@ def _validar_url_sem_redirect_interno(url: str) -> bool:
             return False
         req = urllib.request.Request(cur, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
         try:
-            with opener.open(req, timeout=3):
+            with opener.open(req, timeout=1.5):
                 return True
         except urllib.error.HTTPError as e:
             if e.code in (301, 302, 303, 307, 308):
@@ -269,7 +269,7 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
         probe = subprocess.run([FFMPEG_BIN, "-i", mp4_path], capture_output=True, text=True, errors="ignore", timeout=20)
         info = probe.stderr or ""
         tem_mp4 = "mov,mp4,m4a" in info
-        tem_h264 = "Video: h264" in info and "yuv420p" in info
+        tem_h264 = "Video: h264" in info and ("yuv420p" in info or "yuvj420p" in info)
         tem_aac = ("Audio: aac" in info) or ("Audio:" not in info)
         if tem_mp4 and tem_h264 and tem_aac:
             return
@@ -287,8 +287,8 @@ def _garantir_mp4_compativel_whatsapp(mp4_path: str):
         else:
             cmd = [
                 FFMPEG_BIN, "-y", "-i", mp4_path,
-                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-vf", "scale='min(720,trunc(iw/2)*2)':-2",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26",
                 "-pix_fmt", "yuv420p", "-threads", "0",
                 "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", tmp_conv,
@@ -314,8 +314,10 @@ def download_social_video(url: str, output_mp4_path: str, max_filesize_mb: int =
 
         ydl_opts = {
             "format": (
-                "bestvideo[height<=720][vcodec^=avc1][ext=mp4]+bestaudio[acodec^=mp4a][ext=m4a]/"
-                "best[height<=720][vcodec^=avc1][ext=mp4]/"
+                "bestvideo[height<=720][vcodec~='^(avc1|h264)'][ext=mp4]+bestaudio[acodec^=mp4a][ext=m4a]/"
+                "best[height<=720][vcodec~='^(avc1|h264)'][ext=mp4]/"
+                "bestvideo[height<=1080][vcodec~='^(avc1|h264)']+bestaudio[acodec^=mp4a]/"
+                "best[vcodec~='^(avc1|h264)']/"
                 "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/"
                 "bestvideo[height<=720]+bestaudio/bv*+ba/b/best"
             ),

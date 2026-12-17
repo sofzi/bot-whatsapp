@@ -266,6 +266,16 @@ def set_ia_personality(personality: str):
         db["ia_personality"] = (personality or "").strip()
         _save_db_unlocked(db)
 
+def get_ia_preset() -> str:
+    db = load_db()
+    return (db.get("ia_preset") or "").strip()
+
+def set_ia_preset(preset: str):
+    with _db_lock:
+        db = _load_db_unlocked()
+        db["ia_preset"] = (preset or "").strip()
+        _save_db_unlocked(db)
+
 def get_ia_allowed_groups() -> set:
     db = load_db()
     return set(db.get("ia_allowed_groups", []))
